@@ -1,0 +1,103 @@
+request_id,request_date,job,event,need_size,cash_balance,inventory_value,response,agent_latency_s,ok
+1,2025-04-01,office manager,ceremony,small,45039.7,4960.3,"To fulfill your request for paper supplies for the upcoming ceremony, I would like to confirm the items you specified:
+
+1. **200 sheets of A4 glossy paper**
+2. **100 sheets of heavy cardstock (white)**
+3. **100 sheets of colored paper (assorted colors)**
+
+Here’s the complete quote response based on your requested items:
+
+### Quotation Details:
+
+#### Item Breakdown:
+1. **A4 Glossy Paper**
+   - **Quantity**: 200 sheets
+   - **Unit Price**: $0.20
+   - **Subtotal**: $40.00
+
+2. **Heavy Cardstock (White)**
+   - **Quantity**: 100 sheets
+   - **Unit Price**: $0.15
+   - **Subtotal**: $15.00
+
+3. **Colored Paper (Assorted Colors)**
+   - **Quantity**: 100 sheets
+   - **Unit Price**: $0.10
+   - **Subtotal**: $10.00
+
+### Total Calculation:
+- **Subtotal**: $40.00 (A4 Glossy Paper) + $15.00 (Heavy Cardstock) + $10.00 (Colored Paper) = **$65.00**
+- **Total Discount**: $0.00 (no discounts applied)
+- **Grand Total**: **$65.00**
+
+### Important Notes:
+- All items are in stock as of April 1, 2025, and are ready for delivery. 
+- We will ensure that your order is shipped by April 15, 2025, as requested.
+
+If you have any further questions or would like to proceed with the order, please let us know! Thank you for considering Munder Difflin for your paper supply needs.
+
+Best regards,
+[Your Name]  
+Munder Difflin Sales Orchestrator",196.3,True
+2,2025-04-08,city hall clerk,party,small,45039.7,4960.3,"Dear Customer,
+
+Thank you for your order request dated April 8, 2025. Here is the quote for the requested supplies:
+
+1. **Cardstock**  
+   - Quantity: 200 sheets  
+   - Unit Price: $0.15  
+   - Gross Cost: $30.00  
+   - Discount: 5%  
+   - Net Cost after Discount: $28.50  
+
+2. **Paper Napkins**  
+   - Quantity: 100 napkins  
+   - Unit Price: $0.02  
+   - Gross Cost: $2.00  
+   - Discount: 5%  
+   - Net Cost after Discount: $1.90  
+
+### Summary:  
+- **Subtotal before Discounts:** $32.00  
+- **Total Discounts Applied:** $1.60  
+- **Grand Total:** $30.40  
+
+Unfortunately, the item 'standard printer paper' and 'paper napkins' are not available in our catalog, and attempts to restock these items have been unsuccessful. Therefore, we recommend reviewing alternative supplies for your party needs.
+
+Please let us know how you would like to proceed or if there are any other items we can assist you with.
+
+Best regards,  
+Munder Difflin Sales Team",79.0,True
+3,2025-04-17,restaurant manager,concert,large,44539.7,5460.3,"Dear Customer,
+
+Thank you for your order request for your upcoming concert event. Below is the detailed quote for your paper supply needs:
+
+### Quote Summary:
+1. **Large Format Flyers:**
+   - **Item:** Large poster paper: N/A (not found in catalog)
+
+2. **Concert Posters:**
+   - **Item:** Poster paper
+     - **Quantity:** 2,000 sheets
+     - **Unit Price:** $0.25
+     - **Net Price after Discount:** $425.00
+
+3. **Tickets:**
+   - **Item:** Cardstock
+     - **Quantity:** 2,000 sheets
+     - **Unit Price:** $0.15
+     - **Net Price after Discount:** $255.00
+
+### Total Charges:
+- **Subtotal:** $800.00
+- **Total Discount:** $120.00
+- **Grand Total:** $680.00
+
+### Delivery Information:
+- We encountered issues with the restocking of the large poster paper (unavailable under the entered name) and cardstock (not recognized in inventory). Currently, we were able to place an order for A4 paper instead with an ETA of October 10, 2023. 
+- If you require alternatives or adjustments to your order based on available stock, please let us know.
+
+We appreciate your understanding and look forward to fulfilling your order.
+
+Best regards,
+Munder Difflin Sales Team",82.2,True
