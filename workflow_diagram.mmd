@@ -1,0 +1,34 @@
+%% Munder Difflin Multi-Agent System — Agent Workflow Diagram
+%% Render with: npx -p @mermaid-js/mermaid-cli mmdc -i workflow_diagram.mmd -o workflow_diagram.png
+%% Or paste into https://mermaid.live to view.
+
+flowchart TD
+    Customer["Customer Request<br/>(natural language + date)"]
+    Customer --> Orchestrator
+
+    subgraph Manager["Manager"]
+      Orchestrator["Orchestrator Agent<br/>(ToolCallingAgent)<br/>no own tools"]
+    end
+
+    subgraph Workers["Worker Agents"]
+      InventoryAgent["Inventory Agent"]
+      QuotingAgent["Quoting Agent"]
+      OrderingAgent["Ordering Agent"]
+    end
+
+    Orchestrator -- "1: catalog lookup<br/>4: price quote" --> QuotingAgent
+    Orchestrator -- "2: stock check / restock" --> InventoryAgent
+    Orchestrator -- "5: record sale" --> OrderingAgent
+
+    InventoryAgent -- "check_item_stock<br/>get_inventory_snapshot<br/>restock_item" --> DB[("SQLite DB<br/>transactions, inventory,<br/>quotes, quote_requests")]
+    QuotingAgent  -- "get_paper_catalog<br/>lookup_quote_history<br/>calculate_quote_total" --> DB
+    OrderingAgent -- "record_sale<br/>check_cash_balance<br/>check_supplier_eta" --> DB
+
+    Orchestrator --> Response["Customer-facing quote<br/>(itemized + discount + ETA)"]
+
+    classDef agentNode fill:#6495ED,stroke:#000,color:#fff
+    classDef dbNode fill:#90EE90,stroke:#000,color:#000
+    classDef ioNode fill:#FF6347,stroke:#000,color:#fff
+    class Orchestrator,InventoryAgent,QuotingAgent,OrderingAgent agentNode
+    class DB dbNode
+    class Customer,Response ioNode
