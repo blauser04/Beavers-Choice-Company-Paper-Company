@@ -523,7 +523,7 @@ def generate_financial_report(as_of_date: Union[str, datetime]) -> Dict:
     }
 
 
-def search_quote_history(search_terms: List[str], limit: int = 5) -> List[Dict]:
+def search_quote_history(search_terms: List[str], limit: int = 20) -> List[Dict]:
     """
     Retrieve a list of historical quotes that match any of the provided search terms.
 
