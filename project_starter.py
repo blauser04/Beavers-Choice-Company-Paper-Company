@@ -591,6 +591,7 @@ def search_quote_history(search_terms: List[str], limit: int = 20) -> List[Dict]
 ########################
 
 import json
+import re
 from smolagents import ToolCallingAgent, CodeAgent, OpenAIServerModel, tool
 
 # Load env and instantiate model (Vocareum-hosted OpenAI proxy).
@@ -858,8 +859,36 @@ def record_sale(sales_json: str, as_of_date: str) -> str:
 
 # -------------------- Worker Agents --------------------
 
+def _coerce_extra_to_text(value) -> str:
+    """Render structured data the orchestrator may pass as JSON text."""
+    if isinstance(value, (dict, list)):
+        try:
+            return json.dumps(value)
+        except (TypeError, ValueError):
+            return str(value)
+    return str(value)
+
+
+class RobustToolCallingAgent(ToolCallingAgent):
+    """ToolCallingAgent whose call interface tolerates the orchestrator passing
+    structured data positionally (e.g. quoting_agent("...", item_list)) or via an
+    additional_args keyword. A managed agent's normal __call__ accepts only one
+    positional task string, so such calls would otherwise raise
+    'TypeError: __call__() takes 2 positional arguments but 3 were given'. Here we
+    fold any extra positional/keyword data into the single task string as JSON so the
+    underlying agent still receives one well-formed natural-language task."""
+
+    def __call__(self, task: str, *extra, additional_args=None, **kwargs):
+        parts = [str(task)]
+        parts.extend(_coerce_extra_to_text(e) for e in extra)
+        if additional_args is not None:
+            parts.append(_coerce_extra_to_text(additional_args))
+        merged_task = " ".join(parts)
+        return super().__call__(merged_task, **kwargs)
+
+
 # Lower step caps keep API spend in check; these tasks don't need long traces.
-inventory_agent = ToolCallingAgent(
+inventory_agent = RobustToolCallingAgent(
     tools=[check_item_stock, get_inventory_snapshot, restock_item],
     model=model,
     name="inventory_agent",
@@ -871,7 +900,7 @@ inventory_agent = ToolCallingAgent(
     max_steps=6,
 )
 
-quoting_agent = ToolCallingAgent(
+quoting_agent = RobustToolCallingAgent(
     tools=[lookup_quote_history, get_paper_catalog, calculate_quote_total],
     model=model,
     name="quoting_agent",
@@ -883,7 +912,7 @@ quoting_agent = ToolCallingAgent(
     max_steps=6,
 )
 
-ordering_agent = ToolCallingAgent(
+ordering_agent = RobustToolCallingAgent(
     tools=[record_sale, check_supplier_eta, check_cash_balance_tool, financial_health_check],
     model=model,
     name="ordering_agent",
@@ -918,6 +947,97 @@ orchestrator = CodeAgent(
 )
 
 
+# -------------------- Customer-facing response validation Post-Processing --------------------
+
+# Patterns that indicate internal implementation leaked into a customer message.
+_CODE_TAG_RE = re.compile(r"<\s*code\s*>.*?<\s*/\s*code\s*>", re.DOTALL | re.IGNORECASE)
+_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+_AGENT_CALL_RE = re.compile(
+    r"\b(?:inventory_agent|quoting_agent|ordering_agent|final_answer|"
+    r"check_item_stock|restock_item|calculate_quote_total|lookup_quote_history|"
+    r"record_sale|financial_health_check)\s*\(",
+)
+# Pseudo-code conditionals like "if financial_health.is_healthy:".
+_PSEUDOCODE_RE = re.compile(r"^\s*(?:if|for|while|def|return)\b.*:\s*$", re.MULTILINE)
+
+
+def _contains_internal_code(text: str) -> bool:
+    """Return True if `text` exposes internal implementation details to the customer."""
+    if "<code" in text.lower() or "```" in text:
+        return True
+    if _AGENT_CALL_RE.search(text):
+        return True
+    if _PSEUDOCODE_RE.search(text):
+        return True
+    return False
+
+
+def _strip_internal_code(text: str) -> str:
+    """Remove leaked <code> blocks, fenced code, inline backticks, bare agent/tool
+    invocations, and pseudo-code lines from a response."""
+    text = _CODE_TAG_RE.sub("", text)
+    text = _FENCE_RE.sub("", text)
+    text = text.replace("`", "")
+    # Drop any remaining lines that are bare agent/tool calls or pseudo-code.
+    kept = [
+        ln for ln in text.splitlines()
+        if not _AGENT_CALL_RE.search(ln) and not _PSEUDOCODE_RE.match(ln)
+    ]
+    text = "\n".join(kept)
+    # Collapse the blank lines left behind by removed blocks.
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _recompose_customer_response(raw_text: str, request_text: str, as_of_date: str) -> str:
+    """
+    Last-resort recomposition: ask the model to turn a leaked/internal draft into a
+    clean, customer-facing quote. Used only when validation detects code in the
+    orchestrator's final answer, so future runs never ship implementation details.
+    """
+    instruction = (
+        "You are a sales assistant for Munder Difflin Paper Company. Below is an "
+        "internal working draft produced while handling a customer request dated "
+        f"{as_of_date}. Rewrite it as a single clean, professional, customer-facing "
+        "quote in plain prose.\n\n"
+        "STRICT RULES:\n"
+        "- Output ONLY the message the customer should read.\n"
+        "- NEVER include code, code fences, <code> tags, backticks, JSON, pseudo-code, "
+        "conditionals, variable names, or references to agents/tools/functions.\n"
+        "- Preserve the concrete numbers (quantities, unit prices, discounts, "
+        "subtotal, total, delivery dates) that appear in the draft.\n"
+        "- If the draft is incomplete or never produced a quote, write a brief, polite "
+        "acknowledgement that the request is being processed and a representative will "
+        "follow up with final pricing.\n\n"
+        f"CUSTOMER REQUEST:\n{request_text}\n\n"
+        f"INTERNAL DRAFT:\n{raw_text}"
+    )
+    try:
+        result = model.generate(
+            [{"role": "user", "content": [{"type": "text", "text": instruction}]}]
+        )
+        content = result.content if hasattr(result, "content") else str(result)
+        cleaned = _strip_internal_code(str(content))
+        if cleaned and not _contains_internal_code(cleaned):
+            return cleaned
+        return cleaned or _strip_internal_code(raw_text)
+    except Exception as e:
+        print(f"WARN (_recompose_customer_response): recomposition failed: {e}")
+        # Fall back to a deterministic strip so we never return raw code.
+        return _strip_internal_code(raw_text)
+
+
+def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: str) -> str:
+    """
+    Validate the orchestrator's final answer before it reaches the customer. If it
+    leaks internal code/tool invocations, recompose it into clean natural language.
+    """
+    if not _contains_internal_code(raw_text):
+        return raw_text.strip()
+    print("WARN (_finalize_customer_response): internal code detected in final answer; recomposing.")
+    return _recompose_customer_response(raw_text, request_text, as_of_date)
+
+
 def call_multi_agent_system(request_text: str, as_of_date: str) -> str:
     """Entry point used by run_test_scenarios. Returns the final customer-facing quote text."""
     # Reset memory between requests so context doesn't leak.
@@ -930,10 +1050,17 @@ You are the Munder Difflin sales orchestrator. A customer sent this request on {
 
 \"\"\"{request_text}\"\"\"
 
-You can call worker agents as Python functions inside code blocks, e.g.
+You can call worker agents as Python functions inside code blocks. Each worker agent
+takes EXACTLY ONE positional argument: a single task STRING. Never pass a second
+positional argument (e.g. quoting_agent("...", {{}}) or quoting_agent("...", [{{...}}])
+will raise a TypeError). If you need to pass structured data such as an item list,
+embed it as JSON text INSIDE the one task string. Examples:
   stock_info = inventory_agent("check stock of A4 paper as of {as_of_date}")
-  quote = quoting_agent("calculate quote for 200 A4 paper and 100 Cardstock")
-  result = ordering_agent("record sale [...] as of {as_of_date}")
+  quote = quoting_agent('calculate quote total for these items as of {as_of_date}: '
+                        '[{{"item_name": "A4 paper", "quantity": 200}}, '
+                        '{{"item_name": "Cardstock", "quantity": 100}}]')
+  result = ordering_agent('record sale as of {as_of_date} for these line items: '
+                          '[{{"item_name": "A4 paper", "quantity": 200, "total_price": 9.50}}]')
 
 OFFICIAL PAPER CATALOG (use EXACT item_name strings from this list; if a
 customer describes something not in the catalog, suggest the closest match):
@@ -952,27 +1079,75 @@ Workflow:
      event, item keywords) AND to calculate_quote_total with a JSON list of
      {{"item_name": "...", "quantity": N}}. This applies bulk discounts automatically.
      (Bulk-discount tiers: 5% at 100 units, 10% at 500, 15% at 1000.)
+     calculate_quote_total returns JSON with per-line "net" values and top-level
+     "subtotal", "total_discount", and "total" fields. Capture these EXACT numbers —
+     they are the authoritative pricing for THIS request and you must reuse them
+     verbatim in the final answer.
 
   4. Ask ordering_agent to:
      (a) financial_health_check({as_of_date}) to confirm the company can afford
-         any restocks and that the sale won't overdraw cash.
+         any restocks and that the sale won't overdraw cash. Read the actual
+         "cash_balance" number from the returned JSON and use it for your INTERNAL
+         affordability decision only (do not repeat it to the customer). The company
+         can afford the order only if cash_balance minus any restock cost stays at or
+         above zero.
      (b) If healthy, record_sale, passing the priced line items as JSON
          ([{{"item_name": "...", "quantity": N, "total_price": net_from_step_3}}, ...])
          and as_of_date={as_of_date}.
-     If the financial check shows cash would go negative, do NOT record the sale.
+     If (and ONLY if) the actual cash_balance figure shows cash would go negative,
+     do NOT record the sale.
 
-  5. Call final_answer(...) with a customer-facing quote that includes:
+  5. Call final_answer(...) EXACTLY ONCE, passing a single composed, natural-language
+     string addressed to the customer. The string must include:
        - Each item with quantity, unit price, and any bulk-discount rate applied
-       - Subtotal, total discount, and grand total
+       - Subtotal, total discount, and grand total — copied EXACTLY from the
+         calculate_quote_total result for THIS request (subtotal = "subtotal",
+         total discount = "total_discount", grand total = "total"). Do NOT recompute,
+         re-add, round, or carry over numbers from any prior request. The grand total
+         you state must equal subtotal minus total discount because those are the
+         exact values the tool returned.
        - Estimated delivery date if any item required a restock
        - Professional, concise tone. If unfulfilled, explain why (e.g., item not
          in catalog, insufficient stock that could not be restocked, or affordability).
+     The affordability decision (whether to record the sale) is INTERNAL and must be
+     based on the actual cash_balance figure from step 4 — never on an invented or
+     paraphrased financial state, and never claim the balance is negative/zero unless
+     the real figure is in fact <= 0. The customer-facing message itself must NOT
+     disclose the company's cash position, financial health, or internal systems. If an
+     order cannot be fulfilled for affordability reasons, say only that "we are unable to
+     fulfill this order at this time" — do not mention cash, cash flow, or finances.
 
 Rules:
   - Use EXACT item names from the catalog in every tool call.
   - Use {as_of_date} as the date in every dated operation.
+  - The argument to final_answer MUST be clean prose the customer can read directly.
+    It must NEVER contain code, code fences (triple backticks), <code> tags, inline
+    backticks, pseudo-code, conditionals (e.g. "if financial_health.is_healthy:"),
+    variable names, JSON, or any reference to agents, tools, or function calls
+    (e.g. inventory_agent(...), quoting_agent(...), ordering_agent(...)). All of that
+    is internal implementation and must stay out of the customer-facing message.
+  - Do all stock checks, quoting, and recording by ACTUALLY executing the agent calls
+    in your code steps — do not merely describe or plan them in the final answer.
+  - Call each worker agent with ONE positional string argument only. Put any item
+    lists or numbers as JSON inside that string. Do NOT pass a dict or list as a second
+    positional argument and do NOT use an additional_args parameter.
+  - Base the affordability decision on the actual cash_balance figure from
+    financial_health_check; never invent or paraphrase a financial state. The
+    customer-facing message must not editorialize, disclose, or reference the company's
+    cash position or financial condition at all.
+  - Copy the exact subtotal, total_discount, and total numbers from calculate_quote_total.
+    Do not recompute, paraphrase, or reuse figures from a previous request. Every
+    line-item and total in the quote must come from this request's tool output.
+  - The final answer must read as a professional letter or quote from Munder Difflin to
+    the customer. Do not ask follow-up questions, do not reference internal systems or
+    cash positions, and do not use assistant-style prompts (e.g. "Would you like me to
+    take any further actions?", "Let me know if I should..."). For unfulfilled orders,
+    the explanation must be customer-appropriate (e.g. "we are unable to fulfill this
+    order at this time") rather than exposing internal state (e.g. "the financial health
+    check shows no cash").
 """
-    return orchestrator.run(prompt)
+    raw = orchestrator.run(prompt)
+    return _finalize_customer_response(str(raw), request_text, as_of_date)
 
 
 # Run your test scenarios by writing them here. Make sure to keep track of them.
