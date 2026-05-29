@@ -1170,8 +1170,9 @@ def run_test_scenarios():
     # Get initial state
     initial_date = quote_requests_sample["request_date"].min().strftime("%Y-%m-%d")
     report = generate_financial_report(initial_date)
-    current_cash = report["cash_balance"]
-    current_inventory = report["inventory_value"]
+    # Round to cents — these are dollar amounts and should carry 2 decimal places.
+    current_cash = round(report["cash_balance"], 2)
+    current_inventory = round(report["inventory_value"], 2)
 
     ############
     ############
@@ -1210,8 +1211,8 @@ def run_test_scenarios():
 
         # Update state
         report = generate_financial_report(request_date)
-        current_cash = report["cash_balance"]
-        current_inventory = report["inventory_value"]
+        current_cash = round(report["cash_balance"], 2)
+        current_inventory = round(report["inventory_value"], 2)
 
         print(f"Response: {response}")
         print(f"Updated Cash: ${current_cash:.2f}")
@@ -1236,8 +1237,8 @@ def run_test_scenarios():
     print(f"Final Cash: ${final_report['cash_balance']:.2f}")
     print(f"Final Inventory: ${final_report['inventory_value']:.2f}")
 
-    # Save results
-    pd.DataFrame(results).to_csv("test_results.csv", index=False)
+    # Save results — format the dollar columns with 2 decimal places.
+    pd.DataFrame(results).to_csv("test_results.csv", index=False, float_format="%.2f")
     return results
 
 

@@ -1,5 +1,5 @@
 request_id,request_date,cash_balance,inventory_value,response
-1,2025-04-01,45121.45,4875.3,"Dear Customer,
+1,2025-04-01,45121.45,4875.30,"Dear Customer,
 
 Thank you for your order of paper supplies for the ceremony. We are pleased to provide the following items:
 
@@ -17,7 +17,7 @@ Thank you for choosing Munder Difflin! If you have any questions, feel free to r
 
 Best regards,
 Munder Difflin Sales Team"
-2,2025-04-03,45075.7,4875.3,"Dear Customer,
+2,2025-04-03,45075.70,4875.30,"Dear Customer,
 
 Thank you for your order! Here are the details:
 - 500 sheets of Poster paper at $0.25 each, totaling $112.50 (after a discount of $12.50)
@@ -32,7 +32,7 @@ We estimate the delivery for Party streamers to be by April 7, 2025. The Poster 
 Thank you for choosing Munder Difflin!
 Best regards,
 The Munder Difflin Team"
-3,2025-04-04,44950.7,4925.3,"Dear Customer,
+3,2025-04-04,44950.70,4925.30,"Dear Customer,
 
 Thank you for your order. We have successfully processed your request for 10,000 sheets of A4 paper. Below are the details:
 
@@ -50,7 +50,7 @@ Thank you for choosing Munder Difflin!
 
 Best regards,
 Munder Difflin Sales Team"
-4,2025-04-05,45029.329999999994,4838.55,"Dear Customer,
+4,2025-04-05,45029.33,4838.55,"Dear Customer,
 
 Thank you for your order. Here are the details:
 
@@ -68,7 +68,7 @@ Thank you for choosing Munder Difflin!
 
 Best regards,
 Sales Team"
-5,2025-04-05,45053.079999999994,4797.55,"Dear Customer,
+5,2025-04-05,45053.08,4797.55,"Dear Customer,
 
 Thank you for your order. Here are the details of your purchase:
 
@@ -122,7 +122,7 @@ Thank you for choosing Munder Difflin. We look forward to supporting your exhibi
 
 Best regards,
 Munder Difflin Sales Team"
-8,2025-04-07,45306.58,4371.349999999999,"Dear Customer,
+8,2025-04-07,45306.58,4371.35,"Dear Customer,
 
 Thank you for your order. Below are the details for your requested paper supplies for the upcoming ceremony:
 
@@ -158,7 +158,7 @@ We appreciate your business and look forward to serving you again.
 
 Best regards,  
 Munder Difflin Sales Team"
-9,2025-04-07,45315.08,4361.349999999999,"Dear Customer,
+9,2025-04-07,45315.08,4361.35,"Dear Customer,
 
 Thank you for your order. Here is the summary of your purchase:
 
@@ -171,7 +171,7 @@ The subtotal for all items is $32.50, with a total discount of $1.50 applied. Th
 We estimate delivery of your supplies by April 10, 2025.
 
 Thank you for choosing Munder Difflin!"
-13,2025-04-08,45321.08,4351.349999999999,"Dear Customer,
+13,2025-04-08,45321.08,4351.35,"Dear Customer,
 
 Thank you for your order! Here are the details:
 
@@ -188,7 +188,7 @@ Thank you for choosing Munder Difflin!
 
 Best regards,
 Munder Difflin Sales Team"
-12,2025-04-08,45334.08,4354.349999999999,"Dear Customer,
+12,2025-04-08,45334.08,4354.35,"Dear Customer,
 
 Thank you for your order! Here are the details:
 - Cardstock: 200 sheets at $0.15 each (Net amount: $28.50, 5% discount applied)
@@ -204,7 +204,7 @@ Please note that Cardstock and Paper Napkins are currently being restocked and w
 Thank you for choosing Munder Difflin!
 Best regards,
 The Munder Difflin Sales Team"
-10,2025-04-08,45304.33,4371.849999999999,"Dear Customer,
+10,2025-04-08,45304.33,4371.85,"Dear Customer,
 
 Thank you for your order. Here are the details of your request:
 - Glossy paper: 500 sheets at $0.20 each. Total = $100.00, Discount = $10.00, Net Total = $90.00
@@ -218,7 +218,7 @@ Both items will be restocked and delivered by April 12, 2025.
 Thank you for choosing Munder Difflin. If you have any questions, feel free to reach out.
 Best regards,
 Munder Difflin Sales Team"
-11,2025-04-08,45263.630000000005,4381.849999999999,"Dear Customer,
+11,2025-04-08,45263.63,4381.85,"Dear Customer,
 
 Thank you for your order. You have requested the following items for your exhibition:
 
@@ -235,7 +235,7 @@ Thank you for choosing Munder Difflin. We appreciate your business, and if you h
 
 Best regards,
 Munder Difflin Sales Team"
-14,2025-04-09,45176.73,4361.249999999999,"Dear Customer,
+14,2025-04-09,45176.73,4361.25,"Dear Customer,
 
 Thank you for your order! Here are the details:
 
@@ -255,7 +255,7 @@ Please note the estimated delivery dates for your restocked items:
 Thank you for choosing Munder Difflin!
 Best regards,
 Munder Difflin Sales Team"
-15,2025-04-12,45019.23,4361.249999999999,"Dear Customer,
+15,2025-04-12,45019.23,4361.25,"Dear Customer,
 
 Thank you for your order of high-quality paper supplies for your upcoming demonstration. We are pleased to confirm your order as follows:
 
@@ -273,7 +273,7 @@ Thank you for choosing Munder Difflin. If you have any further questions or need
 
 Best Regards,
 The Munder Difflin Team"
-16,2025-04-13,45028.780000000006,4361.249999999999,"Dear Customer,
+16,2025-04-13,45028.78,4361.25,"Dear Customer,
 
 Thank you for your order! Here is the summary of your request:
 
@@ -291,7 +291,7 @@ Thank you for choosing Munder Difflin!
 
 Best regards,
 Munder Difflin Sales Team"
-17,2025-04-14,45043.68,4311.249999999999,"Dear Customer,
+17,2025-04-14,45043.68,4311.25,"Dear Customer,
 
 Thank you for your order. Below are the details for the items you requested:
 
@@ -312,7 +312,7 @@ Estimated delivery dates are as follows:
 - Paper napkins: April 21, 2025
 
 Thank you for choosing Munder Difflin!"
-18,2025-04-14,45015.68,4320.749999999999,"Dear Customer,
+18,2025-04-14,45015.68,4320.75,"Dear Customer,
 
 Thank you for your order. Here are the details:
 
@@ -332,7 +332,7 @@ We appreciate your business and look forward to serving you again!
 
 Best regards,
 Munder Difflin Sales Team"
-19,2025-04-15,44911.68,4310.749999999999,"Dear Customer,
+19,2025-04-15,44911.68,4310.75,"Dear Customer,
 
 Thank you for your order for the upcoming exhibition. Here are the details of your order:
 
@@ -350,7 +350,7 @@ Thank you for choosing Munder Difflin!
 
 Best regards,
 Munder Difflin Sales Team"
-20,2025-04-17,45535.68,3911.7499999999995,"Dear Customer,
+20,2025-04-17,45535.68,3911.75,"Dear Customer,
 
 Thank you for your order request dated April 17, 2025, for your upcoming concert materials. We are pleased to provide you with a quote for the following supplies:
 
