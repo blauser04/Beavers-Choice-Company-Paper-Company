@@ -2,13 +2,15 @@ import pandas as pd
 import numpy as np
 import os
 import time
-import dotenv
+from dotenv import load_dotenv
 import ast
 from sqlalchemy.sql import text
 from datetime import datetime, timedelta
 from typing import Dict, List, Union
 from sqlalchemy import create_engine, Engine
 
+
+load_dotenv()
 # Create an SQLite database
 db_engine = create_engine("sqlite:///munder_difflin.db")
 
@@ -589,10 +591,10 @@ def search_quote_history(search_terms: List[str], limit: int = 5) -> List[Dict]:
 ########################
 
 import json
-from smolagents import ToolCallingAgent, OpenAIServerModel, tool
+from smolagents import ToolCallingAgent, CodeAgent, OpenAIServerModel, tool
 
 # Load env and instantiate model (Vocareum-hosted OpenAI proxy).
-dotenv.load_dotenv()
+#dotenv.load_dotenv()
 _api_key = os.getenv("UDACITY_OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
 model = OpenAIServerModel(
     model_id="gpt-4o-mini",
@@ -798,6 +800,31 @@ def check_supplier_eta(as_of_date: str, quantity: int) -> str:
 
 
 @tool
+def financial_health_check(as_of_date: str) -> str:
+    """
+    Generate a compact financial snapshot (cash, inventory valuation, total assets,
+    and the top selling products) as of the given date. Used by the ordering agent
+    to sanity-check that the company can afford a proposed restock + sale before
+    finalizing a transaction.
+
+    Args:
+        as_of_date: ISO date string (YYYY-MM-DD).
+
+    Returns:
+        JSON with cash_balance, inventory_value, total_assets, and top_selling_products
+        (truncated to top 3 for response size).
+    """
+    report = generate_financial_report(as_of_date)
+    return json.dumps({
+        "as_of_date": report["as_of_date"],
+        "cash_balance": round(report["cash_balance"], 2),
+        "inventory_value": round(report["inventory_value"], 2),
+        "total_assets": round(report["total_assets"], 2),
+        "top_selling_products": report["top_selling_products"][:3],
+    }, default=str)
+
+
+@tool
 def record_sale(sales_json: str, as_of_date: str) -> str:
     """
     Record one or more sales transactions. Each line item must have item_name, quantity, and total_price.
@@ -857,25 +884,37 @@ quoting_agent = ToolCallingAgent(
 )
 
 ordering_agent = ToolCallingAgent(
-    tools=[record_sale, check_supplier_eta, check_cash_balance_tool],
+    tools=[record_sale, check_supplier_eta, check_cash_balance_tool, financial_health_check],
     model=model,
     name="ordering_agent",
     description=(
         "Finalizes accepted quotes by recording sales transactions. Also reports cash "
-        "balance and supplier delivery ETAs. Call with a JSON list of line items priced "
-        "by the quoting agent."
+        "balance, supplier delivery ETAs, and overall financial health (cash + inventory "
+        "+ top sellers) so it can refuse orders the company can't afford. Call with a "
+        "JSON list of line items priced by the quoting agent."
     ),
     max_steps=6,
 )
 
-# Orchestrator — coordinates the three workers via managed_agents.
-orchestrator = ToolCallingAgent(
+# Compact catalog string for inline injection into the orchestrator prompt.
+# Skipping a tool round-trip for catalog lookup shaves ~10-15s per request.
+_CATALOG_LINES = [
+    f"  - {it['item_name']!r:55s} ({it['category']:13s}) ${it['unit_price']:.2f}"
+    for it in paper_supplies
+]
+CATALOG_TEXT = "\n".join(_CATALOG_LINES)
+
+# Orchestrator — CodeAgent so it can dispatch to multiple managed agents in one
+# Python block (vs. ToolCallingAgent's one-tool-call-per-step). Roughly halves
+# the per-request LLM round-trip count on this workload.
+orchestrator = CodeAgent(
     tools=[],
     model=model,
     name="orchestrator",
     description="Top-level orchestrator for Munder Difflin customer requests.",
     managed_agents=[inventory_agent, quoting_agent, ordering_agent],
-    max_steps=12,
+    max_steps=8,
+    additional_authorized_imports=["json"],
 )
 
 
@@ -891,36 +930,47 @@ You are the Munder Difflin sales orchestrator. A customer sent this request on {
 
 \"\"\"{request_text}\"\"\"
 
-Produce a complete quote response by coordinating the worker agents. Workflow:
+You can call worker agents as Python functions inside code blocks, e.g.
+  stock_info = inventory_agent("check stock of A4 paper as of {as_of_date}")
+  quote = quoting_agent("calculate quote for 200 A4 paper and 100 Cardstock")
+  result = ordering_agent("record sale [...] as of {as_of_date}")
 
-  1. Identify the items the customer wants. Ask quoting_agent for the official paper
-     catalog (get_paper_catalog) so you can map customer descriptions to EXACT item
-     names — exact names are required for all database operations.
+OFFICIAL PAPER CATALOG (use EXACT item_name strings from this list; if a
+customer describes something not in the catalog, suggest the closest match):
+{CATALOG_TEXT}
 
-  2. For each item, ask inventory_agent to check current stock as of {as_of_date}.
-     If stock is insufficient, ask inventory_agent to restock_item with enough units
-     to cover the order plus a small buffer.
+Workflow:
 
-  3. Ask quoting_agent to lookup_quote_history with relevant search terms (job type,
-     event, item keywords) to inform pricing.
+  1. Parse the request into a list of {{item_name, quantity}} pairs using the catalog
+     above. Do NOT ask any agent for the catalog — it is provided inline above.
 
-  4. Ask quoting_agent to calculate_quote_total with the items as a JSON list of
+  2. Ask inventory_agent to check current stock for each item as of {as_of_date}.
+     If stock is insufficient, ask inventory_agent to restock_item enough units to
+     cover the order plus a small buffer. You can batch these into one delegation.
+
+  3. Ask quoting_agent to lookup_quote_history with relevant search terms (job,
+     event, item keywords) AND to calculate_quote_total with a JSON list of
      {{"item_name": "...", "quantity": N}}. This applies bulk discounts automatically.
+     (Bulk-discount tiers: 5% at 100 units, 10% at 500, 15% at 1000.)
 
-  5. Ask ordering_agent to record_sale, passing the priced line items as JSON
-     ([{{"item_name": "...", "quantity": N, "total_price": net_from_step_4}}, ...])
-     and as_of_date={as_of_date}.
+  4. Ask ordering_agent to:
+     (a) financial_health_check({as_of_date}) to confirm the company can afford
+         any restocks and that the sale won't overdraw cash.
+     (b) If healthy, record_sale, passing the priced line items as JSON
+         ([{{"item_name": "...", "quantity": N, "total_price": net_from_step_3}}, ...])
+         and as_of_date={as_of_date}.
+     If the financial check shows cash would go negative, do NOT record the sale.
 
-  6. Compose a final answer to the customer that includes:
+  5. Call final_answer(...) with a customer-facing quote that includes:
        - Each item with quantity, unit price, and any bulk-discount rate applied
        - Subtotal, total discount, and grand total
        - Estimated delivery date if any item required a restock
-       - Professional, concise tone
+       - Professional, concise tone. If unfulfilled, explain why (e.g., item not
+         in catalog, insufficient stock that could not be restocked, or affordability).
 
 Rules:
   - Use EXACT item names from the catalog in every tool call.
   - Use {as_of_date} as the date in every dated operation.
-  - If a requested item is not in the catalog, suggest the closest available alternative.
 """
     return orchestrator.run(prompt)
 

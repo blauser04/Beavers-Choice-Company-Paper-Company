@@ -1,4 +1,5 @@
 %% Munder Difflin Multi-Agent System — Agent Workflow Diagram
+%% Each tool label is "tool_name → starter_helper_function"
 %% Render with: npx -p @mermaid-js/mermaid-cli mmdc -i workflow_diagram.mmd -o workflow_diagram.png
 %% Or paste into https://mermaid.live to view.
 
@@ -11,18 +12,18 @@ flowchart TD
     end
 
     subgraph Workers["Worker Agents"]
-      InventoryAgent["Inventory Agent"]
-      QuotingAgent["Quoting Agent"]
-      OrderingAgent["Ordering Agent"]
+      InventoryAgent["Inventory Agent<br/>checks stock,<br/>orders restocks"]
+      QuotingAgent["Quoting Agent<br/>maps to catalog,<br/>prices with bulk discounts"]
+      OrderingAgent["Ordering Agent<br/>verifies affordability,<br/>writes sales"]
     end
 
     Orchestrator -- "1: catalog lookup<br/>4: price quote" --> QuotingAgent
-    Orchestrator -- "2: stock check / restock" --> InventoryAgent
-    Orchestrator -- "5: record sale" --> OrderingAgent
+    Orchestrator -- "2: stock check<br/>3: restock if needed" --> InventoryAgent
+    Orchestrator -- "5a: health check<br/>5b: record sale" --> OrderingAgent
 
-    InventoryAgent -- "check_item_stock<br/>get_inventory_snapshot<br/>restock_item" --> DB[("SQLite DB<br/>transactions, inventory,<br/>quotes, quote_requests")]
-    QuotingAgent  -- "get_paper_catalog<br/>lookup_quote_history<br/>calculate_quote_total" --> DB
-    OrderingAgent -- "record_sale<br/>check_cash_balance<br/>check_supplier_eta" --> DB
+    InventoryAgent -- "check_item_stock → get_stock_level()<br/>get_inventory_snapshot → get_all_inventory()<br/>restock_item → create_transaction()<br/>                        + get_supplier_delivery_date()" --> DB[("SQLite DB<br/>transactions, inventory,<br/>quotes, quote_requests")]
+    QuotingAgent  -- "get_paper_catalog → paper_supplies list<br/>lookup_quote_history → search_quote_history()<br/>calculate_quote_total → per-line bulk discount<br/>                          (5/10/15% at 100/500/1000 units)" --> DB
+    OrderingAgent -- "record_sale → create_transaction()<br/>check_cash_balance_tool → get_cash_balance()<br/>check_supplier_eta → get_supplier_delivery_date()<br/>financial_health_check → generate_financial_report()" --> DB
 
     Orchestrator --> Response["Customer-facing quote<br/>(itemized + discount + ETA)"]
 
