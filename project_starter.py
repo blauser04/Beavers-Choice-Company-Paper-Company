@@ -537,7 +537,6 @@ def search_quote_history(search_terms: List[str], limit: int = 20) -> List[Dict]
 
     Returns:
         List[Dict]: A list of matching quotes, each represented as a dictionary with fields:
-            - original_request
             - total_amount
             - quote_explanation
             - job_type
@@ -560,10 +559,12 @@ def search_quote_history(search_terms: List[str], limit: int = 20) -> List[Dict]
     # Combine conditions; fallback to always-true if no terms provided
     where_clause = " AND ".join(conditions) if conditions else "1=1"
 
-    # Final SQL query to join quotes with quote_requests
+    # NOTE: we intentionally do NOT return qr.response (the original request text).
+    # The JOIN/WHERE still match on it for keyword search, but surfacing other
+    # requests' verbatim item lists caused the quoting agent to copy items across
+    # requests (mis-mapping). History is for pricing context only.
     query = f"""
         SELECT
-            qr.response AS original_request,
             q.total_amount,
             q.quote_explanation,
             q.job_type,
@@ -901,13 +902,16 @@ inventory_agent = RobustToolCallingAgent(
     max_steps=6,
 )
 
+# Ensure no data is being leaked into the next quote request
 quoting_agent = RobustToolCallingAgent(
     tools=[lookup_quote_history, get_paper_catalog, calculate_quote_total],
     model=model,
     name="quoting_agent",
     description=(
-        "Generates customer quotes. Maps requested items to the catalog, looks up similar "
-        "historical quotes for context, and calculates a total with bulk discounts. Call "
+        "Generates customer quotes. Prices EXACTLY the item list given in the task and "
+        "nothing else — it must not add, drop, or substitute items, and must never take "
+        "items or quantities from quote history (lookup_quote_history is pricing context "
+        "only). Maps the requested items to the catalog and applies bulk discounts. Call "
         "with a task like 'quote 200 sheets of A4 paper and 100 sheets of cardstock'."
     ),
     max_steps=6,
@@ -1071,19 +1075,38 @@ Workflow:
 
   1. Parse the request into a list of {{item_name, quantity}} pairs using the catalog
      above. Do NOT ask any agent for the catalog — it is provided inline above.
+     UNITS: catalog prices are per SHEET (paper) or per UNIT (product). The
+     "quantity" you record MUST be in those base units. If the customer states a
+     bulk packaging unit, convert it to base units BEFORE quoting:
+         1 ream  = 500  sheets (so "500 reams" -> quantity 250000 sheets)
+         1 case / carton = 10 reams = 5000 sheets
+     If a stated unit's conversion factor is unknown or ambiguous, do NOT quote it
+     at the per-sheet/per-unit price (that would massively undercharge). Instead,
+     flag the unit mismatch and ask the customer to confirm the exact quantity and
+     unit before proceeding.
+     Capture EVERY item the customer asks for, even ones not in the catalog above.
+     Never silently drop a requested item. Classify each:
+       - quotable: maps to a catalog item (use the EXACT catalog name; pick the
+         closest match if the wording differs, e.g. "printer paper" -> "A4 paper").
+       - unavailable: no reasonable catalog match. Note it plus the closest
+         alternative we DO carry, so it can be acknowledged to the customer.
 
   2. Ask inventory_agent to check current stock for each item as of {as_of_date}.
      If stock is insufficient, ask inventory_agent to restock_item enough units to
      cover the order plus a small buffer. You can batch these into one delegation.
 
-  3. Ask quoting_agent to lookup_quote_history with relevant search terms (job,
-     event, item keywords) AND to calculate_quote_total with a JSON list of
-     {{"item_name": "...", "quantity": N}}. This applies bulk discounts automatically.
-     (Bulk-discount tiers: 5% at 100 units, 10% at 500, 15% at 1000.)
-     calculate_quote_total returns JSON with per-line "net" values and top-level
-     "subtotal", "total_discount", and "total" fields. Capture these EXACT numbers —
-     they are the authoritative pricing for THIS request and you must reuse them
-     verbatim in the final answer.
+  3. Ask quoting_agent to price the EXACT item list you parsed in step 1. Pass that
+     list to calculate_quote_total as a JSON array of {{"item_name": "...",
+     "quantity": N}}. The quote must contain those items and quantities ONLY — no
+     additions, removals, substitutions, or quantity changes. You may also ask
+     quoting_agent to lookup_quote_history with relevant search terms (job, event,
+     item keywords), but that is for PRICE REFERENCE ONLY: never copy item names or
+     quantities from historical or similar past quotes into this order.
+     calculate_quote_total applies bulk discounts automatically (tiers: 5% at 100
+     units, 10% at 500, 15% at 1000) and returns JSON with per-line "net" values and
+     top-level "subtotal", "total_discount", and "total" fields. Capture these EXACT
+     numbers — they are the authoritative pricing for THIS request and you must reuse
+     them verbatim in the final answer.
 
   4. Ask ordering_agent to:
      (a) financial_health_check({as_of_date}) to confirm the company can afford
@@ -1100,16 +1123,31 @@ Workflow:
 
   5. Call final_answer(...) EXACTLY ONCE, passing a single composed, natural-language
      string addressed to the customer. The string must include:
-       - Each item with quantity, unit price, and any bulk-discount rate applied
-       - Subtotal, total discount, and grand total — copied EXACTLY from the
-         calculate_quote_total result for THIS request (subtotal = "subtotal",
-         total discount = "total_discount", grand total = "total"). Do NOT recompute,
-         re-add, round, or carry over numbers from any prior request. The grand total
-         you state must equal subtotal minus total discount because those are the
-         exact values the tool returned.
-       - Estimated delivery date if any item required a restock
+       - Each item is on its own line: quantity, unit price, and the line's
+         PRE-DISCOUNT amount (quantity × unit price = the "gross" field). You may
+         note the line's bulk-discount rate, but the dollar figure shown on the
+         line must be the pre-discount amount, so the line amounts add up to the
+         Subtotal. Do NOT print a post-discount ("net") figure as the line total —
+         the Subtotal is a pre-discount sum, and mixing the two is what confuses
+         customers.
+       - Then Subtotal, Total Discount, and Grand Total, copied EXACTLY from THIS
+         request's calculate_quote_total result (Subtotal = "subtotal" = the sum of
+         the pre-discount line amounts; Total Discount = "total_discount"; Grand
+         Total = "total"). Do NOT recompute, re-add, round, or carry over numbers
+         from any prior request. Grand Total must equal Subtotal minus Total Discount
+         because those are the exact values the tool returned. Apply the discount
+         once here, not per line.
+       - If an item requires a restock, ONLY mention the customer-facing delivery estimate 
+         (e.g. your item is in the process of being restocked and is expected to be delivered
+         by the legitimate estimated delivery date.)
+         Do NOT describe restocking as a problem or explain the internal stock situation.
        - Professional, concise tone. If unfulfilled, explain why (e.g., item not
          in catalog, insufficient stock that could not be restocked, or affordability).
+       - Account for EVERY item in the original request. Each requested item must be
+         either (a) quoted, or (b) explicitly acknowledged as unavailable with a brief
+         reason and a suggested closest alternative (e.g. "A3 paper is not currently
+         in our catalog; we recommend A4 paper instead"). Do NOT silently omit any
+         requested item. Do NOT hallucinate for this.   
      The affordability decision (whether to record the sale) is INTERNAL and must be
      based on the actual cash_balance figure from step 4 — never on an invented or
      paraphrased financial state, and never claim the balance is negative/zero unless
@@ -1146,6 +1184,16 @@ Rules:
     the explanation must be customer-appropriate (e.g. "we are unable to fulfill this
     order at this time") rather than exposing internal state (e.g. "the financial health
     check shows no cash").
+  - Explain operational constraints only in terms of the customer's delivery. Do NOT 
+    reference inventory levels, inventory monitoring, inventory managment, restocking logistics beyond
+    the delivery date, constraints on supply, or the company's ability to fulfill the current 
+    order or a future order. (e.g. never write statements similar to "it is crucial we keep
+    monitoring the inventory closely").  State facts about the delivery confidently and positively.
+  - Before finalizing, verify the quoted line items match — by item name and quantity —
+    the item list you parsed from THIS customer's request in step 1. If
+    calculate_quote_total returned different items or quantities, re-issue it with the
+    correct list and use the corrected result. The quote must never contain an item the
+    customer did not request.
 """
     raw = orchestrator.run(prompt)
     return _finalize_customer_response(str(raw), request_text, as_of_date)
