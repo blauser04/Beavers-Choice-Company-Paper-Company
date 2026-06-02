@@ -622,6 +622,26 @@ def _bulk_discount_rate(quantity: int) -> float:
     return 0.0
 
 
+# Customer packaging units -> number of catalog base units (sheets / individual items).
+# Pricing is always done in base units, so non-standard units must be converted first.
+UNIT_CONVERSIONS = {
+    "ream": 500, "reams": 500,
+    "case": 5000, "cases": 5000, "carton": 5000, "cartons": 5000,  # 10 reams
+    "box": 10, "boxes": 10,                 # 1 box = 10 units (cups, plates, etc.)
+    "pack": 100, "packs": 100, "packet": 100, "packets": 100,
+    "bundle": 100, "bundles": 100,
+}
+# Units that already equal one catalog base unit (no conversion needed).
+_BASE_UNITS = {"", "sheet", "sheets", "unit", "units", "each", "piece", "pieces"}
+
+
+def normalize_units(item_name: str, quantity: int, unit: str) -> int:
+    """Convert customer units (reams, boxes) to catalog base units (sheets / individual
+    items). Unknown or blank units are returned unchanged (treated as base units)."""
+    factor = UNIT_CONVERSIONS.get(str(unit).strip().lower(), 1)
+    return int(quantity) * factor
+
+
 # -------------------- Tools for Inventory Agent --------------------
 
 @tool
@@ -722,15 +742,21 @@ def calculate_quote_total(items_json: str) -> str:
     """
     Compute a priced quote with per-line bulk discounts applied.
 
-    Discount tiers (per line item, based on that line's quantity):
+    Discount tiers (per line item, based on the CONVERTED base-unit quantity):
         ≥1000 units → 15% off,  ≥500 → 10% off,  ≥100 → 5% off,  else no discount.
 
     Args:
         items_json: JSON string of a list like:
-            [{"item_name": "A4 paper", "quantity": 200}, {"item_name": "Cardstock", "quantity": 50}]
+            [{"item_name": "A4 paper", "quantity": 200},
+             {"item_name": "A4 paper", "quantity": 500, "unit": "ream"}]
+            The optional "unit" field is the customer's packaging unit (e.g. "ream",
+            "box", "case"); it is converted to catalog base units (sheets / individual
+            items) before pricing. Omit "unit" (or use "sheet"/"unit") when quantity is
+            already in base units.
 
     Returns:
-        JSON with line_items, subtotal, total_discount, and total.
+        JSON with line_items (each echoing the converted base-unit "quantity" and any
+        "unit_warning"), subtotal, total_discount, and total.
     """
     try:
         items = json.loads(items_json)
@@ -741,16 +767,20 @@ def calculate_quote_total(items_json: str) -> str:
     line_items, subtotal, total_discount = [], 0.0, 0.0
     for it in items:
         name = it.get("item_name")
-        qty = int(it.get("quantity", 0))
+        raw_qty = int(it.get("quantity", 0))
+        unit = str(it.get("unit", "")).strip().lower()
         if name not in ITEM_PRICE_LOOKUP:
-            line_items.append({"item_name": name, "quantity": qty, "error": "not in catalog"})
+            line_items.append({"item_name": name, "quantity": raw_qty, "error": "not in catalog"})
             continue
+        # Convert any non-standard packaging unit (reams, boxes, ...) to base units
+        # BEFORE pricing, so we never undercharge by pricing reams at the sheet rate.
+        qty = normalize_units(name, raw_qty, unit)
         unit_price = ITEM_PRICE_LOOKUP[name]
         gross = unit_price * qty
         rate = _bulk_discount_rate(qty)
         discount = gross * rate
         net = gross - discount
-        line_items.append({
+        line = {
             "item_name": name,
             "quantity": qty,
             "unit_price": unit_price,
@@ -758,7 +788,12 @@ def calculate_quote_total(items_json: str) -> str:
             "discount_rate": rate,
             "discount": round(discount, 2),
             "net": round(net, 2),
-        })
+        }
+        # Surface unrecognized non-base units so the orchestrator can confirm with the
+        # customer instead of silently pricing at the base-unit rate.
+        if unit and unit not in UNIT_CONVERSIONS and unit not in _BASE_UNITS:
+            line["unit_warning"] = f"unrecognized unit {unit!r}; confirm quantity with customer"
+        line_items.append(line)
         subtotal += gross
         total_discount += discount
 
@@ -1143,15 +1178,15 @@ Workflow:
 
   1. Parse the request into a list of {{item_name, quantity}} pairs using the catalog
      above. Do NOT ask any agent for the catalog — it is provided inline above.
-     UNITS: catalog prices are per SHEET (paper) or per UNIT (product). The
-     "quantity" you record MUST be in those base units. If the customer states a
-     bulk packaging unit, convert it to base units BEFORE quoting:
-         1 ream  = 500  sheets (so "500 reams" -> quantity 250000 sheets)
-         1 case / carton = 10 reams = 5000 sheets
-     If a stated unit's conversion factor is unknown or ambiguous, do NOT quote it
-     at the per-sheet/per-unit price (that would massively undercharge). Instead,
-     flag the unit mismatch and ask the customer to confirm the exact quantity and
-     unit before proceeding.
+     UNITS: catalog prices are per SHEET (paper) or per UNIT (product). When the
+     customer states a bulk packaging unit (e.g. "500 reams", "20 boxes"), record the
+     RAW quantity and that unit as {{item_name, quantity, unit}} — do NOT multiply the
+     quantity yourself. calculate_quote_total converts the unit to base units
+     deterministically (1 ream = 500, 1 case/carton = 5000, 1 box = 10, etc.) before
+     pricing, so reams are never priced at the per-sheet rate. If quantity is already
+     in base units, omit unit (or use "sheet"/"unit"). If the tool returns a
+     "unit_warning" (unrecognized unit), do NOT quote that line at face value — flag
+     the unit mismatch and ask the customer to confirm the exact quantity and unit.
      Capture EVERY item the customer asks for, even ones not in the catalog above.
      Never silently drop a requested item. Classify each:
        - quotable: maps to a catalog item (use the EXACT catalog name; pick the
@@ -1160,21 +1195,26 @@ Workflow:
          alternative we DO carry, so it can be acknowledged to the customer.
 
   2. Ask inventory_agent to check current stock for each item as of {as_of_date}.
-     If stock is insufficient, ask inventory_agent to restock_item enough units to
-     cover the order plus a small buffer. You can batch these into one delegation.
+     Check and restock against the BASE-UNIT quantity (e.g. 500 reams = 250,000 sheets),
+     not the raw packaging count. If stock is insufficient, ask inventory_agent to
+     restock_item enough units to cover the order plus a small buffer. You can batch
+     these into one delegation.
 
   3. Ask quoting_agent to price the EXACT item list you parsed in step 1. Pass that
      list to calculate_quote_total as a JSON array of {{"item_name": "...",
-     "quantity": N}}. The quote must contain those items and quantities ONLY — no
-     additions, removals, substitutions, or quantity changes. You may also ask
-     quoting_agent to lookup_quote_history with relevant search terms (job, event,
-     item keywords), but that is for PRICE REFERENCE ONLY: never copy item names or
-     quantities from historical or similar past quotes into this order.
+     "quantity": N, "unit": "..."}} — include "unit" whenever the customer used a bulk
+     unit (e.g. "ream", "box"); omit it when quantity is already in base units. The
+     quote must contain those items ONLY — no additions, removals, or substitutions.
+     You may also ask quoting_agent to lookup_quote_history with relevant search terms
+     (job, event, item keywords), but that is for PRICE REFERENCE ONLY: never copy item
+     names or quantities from historical or similar past quotes into this order.
      calculate_quote_total applies bulk discounts automatically (tiers: 5% at 100
-     units, 10% at 500, 15% at 1000) and returns JSON with per-line "net" values and
-     top-level "subtotal", "total_discount", and "total" fields. Capture these EXACT
-     numbers — they are the authoritative pricing for THIS request and you must reuse
-     them verbatim in the final answer.
+     units, 10% at 500, 15% at 1000) and returns JSON with per-line "net" values, the
+     CONVERTED base-unit "quantity" for each line, and top-level "subtotal",
+     "total_discount", and "total" fields. Capture these EXACT numbers — they are the
+     authoritative pricing for THIS request and you must reuse them verbatim in the
+     final answer. Use each line's returned base-unit "quantity" for recording the sale
+     in step 4.
 
   4. Ask ordering_agent to:
      (a) financial_health_check({as_of_date}) to confirm the company can afford
