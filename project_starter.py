@@ -964,7 +964,33 @@ _AGENT_CALL_RE = re.compile(
 )
 # Pseudo-code conditionals like "if financial_health.is_healthy:".
 _PSEUDOCODE_RE = re.compile(r"^\s*(?:if|for|while|def|return)\b.*:\s*$", re.MULTILINE)
+# Phrases / conditional language that expose internal operational uncertainty.
+_OPS_PHRASE_RE = re.compile(
+    r"keep\s+monitoring|monitor(?:ing)?\s+(?:the\s+|our\s+)?inventory|"
+    r"check\s+with\s+(?:our\s+)?supplier|"
+    r"depending\s+on\s+(?:our\s+)?cash\s*flow|cash\s*flow|"
+    r"ability\s+to\s+fulfill|fulfill(?:ing)?\s+future\s+orders|"
+    r"inventory\s+(?:levels?|management)|keep\s+an?\s+eye\s+on\s+(?:our\s+)?(?:stock|inventory)|"
+    r"replenish(?:ing|ment)?\s+(?:our\s+)?(?:stock|inventory)", re.IGNORECASE)
 
+# Conditional connector + an operational noun in the SAME clause = hedge about capacity.
+_OPS_CONDITIONAL_RE = re.compile(
+    r"\b(?:if|as long as|so long as|provided|assuming|depending on|subject to|"
+    r"once we|pending|since|because)\b", re.IGNORECASE)
+_OPS_NOUN_RE = re.compile(
+    r"\b(?:stock|inventory|supplies|supplier|restock\w*|cash\s*flow|fulfill\w*|"
+    r"capacity|availability)\b", re.IGNORECASE)
+
+_SUBORD_START_RE = re.compile(
+    r"^\s*(?:since|because|although|though|while|if|provided|assuming|once|when|"
+    r"unless|so long as|as long as|depending on|subject to)\b", re.IGNORECASE)
+# Clause boundaries: punctuation followed by space (so "$1,500" / "April 20, 2025" don't split badly).
+_CLAUSE_SPLIT_RE = re.compile(r"(\s*;\s+|\s*:\s+|,\s+|\s+—\s+|\s+-\s+)")
+
+def _is_operational_hedge(clause: str) -> bool:
+    if _OPS_PHRASE_RE.search(clause):
+        return True
+    return bool(_OPS_CONDITIONAL_RE.search(clause) and _OPS_NOUN_RE.search(clause))
 
 def _contains_internal_code(text: str) -> bool:
     """Return True if `text` exposes internal implementation details to the customer."""
@@ -992,6 +1018,40 @@ def _strip_internal_code(text: str) -> str:
     # Collapse the blank lines left behind by removed blocks.
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def _strip_hedge_clauses(sentence: str) -> str:
+    """Remove only the offending clause(s) from a sentence, keeping the rest (so a
+    delivery date inside a hedged sentence survives). Returns "" if nothing useful
+    remains or only a dangling subordinate fragment is left."""
+    clauses = _CLAUSE_SPLIT_RE.split(sentence)[0::2]
+    keep = [not _is_operational_hedge(c) for c in clauses]
+    if all(keep):
+        return sentence.strip()  # untouched — preserves bullets, prices, dates
+    rebuilt = [c.strip() for i, c in enumerate(clauses) if keep[i] and c.strip()]
+    if not rebuilt:
+        return ""
+    if len(rebuilt) == 1 and _SUBORD_START_RE.match(rebuilt[0]):
+        return ""  # avoid dangling "Since we had to restock…" fragments
+    result = ", ".join(rebuilt)
+    if not re.search(r"[.!?]$", result):
+        result += "."
+    return result[0].upper() + result[1:]
+
+
+def _scrub_operational_uncertainty(text: str) -> str:
+    """Strip internal operational-uncertainty / hedging clauses so the message projects
+    confidence. Plain delivery facts (e.g. "delivered by <date>") and pricing are
+    preserved; only hedge clauses are removed."""
+    lines = []
+    for line in text.splitlines():
+        sentences = re.split(r"(?<=[.!?])\s+", line)
+        kept = [s2 for s in sentences if s.strip() for s2 in [_strip_hedge_clauses(s)] if s2]
+        lines.append(" ".join(kept))
+    out = "\n".join(lines)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
 
 
 def _recompose_customer_response(raw_text: str, request_text: str, as_of_date: str) -> str:
@@ -1034,13 +1094,21 @@ def _recompose_customer_response(raw_text: str, request_text: str, as_of_date: s
 
 def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: str) -> str:
     """
-    Validate the orchestrator's final answer before it reaches the customer. If it
-    leaks internal code/tool invocations, recompose it into clean natural language.
+    Validate the orchestrator's final answer before it reaches the customer:
+      1. If it leaks internal code/tool invocations, recompose it into clean prose.
+      2. Always strip internal operational-uncertainty / hedging clauses so the
+         message projects confidence (drops "we keep monitoring the inventory",
+         "need to check with our supplier", "depending on our cash flow", etc.),
+         while preserving delivery dates and pricing.
     """
-    if not _contains_internal_code(raw_text):
-        return raw_text.strip()
-    print("WARN (_finalize_customer_response): internal code detected in final answer; recomposing.")
-    return _recompose_customer_response(raw_text, request_text, as_of_date)
+    text = raw_text.strip()
+    if _contains_internal_code(text):
+        print("WARN (_finalize_customer_response): internal code detected in final answer; recomposing.")
+        text = _recompose_customer_response(text, request_text, as_of_date)
+    scrubbed = _scrub_operational_uncertainty(text)
+    if scrubbed != text:
+        print("WARN (_finalize_customer_response): removed internal operational/uncertainty language.")
+    return scrubbed.strip()
 
 
 def call_multi_agent_system(request_text: str, as_of_date: str) -> str:
