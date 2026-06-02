@@ -1004,9 +1004,23 @@ _OPS_PHRASE_RE = re.compile(
     r"keep\s+monitoring|monitor(?:ing)?\s+(?:the\s+|our\s+)?inventory|"
     r"check\s+with\s+(?:our\s+)?supplier|"
     r"depending\s+on\s+(?:our\s+)?cash\s*flow|cash\s*flow|"
+    # Financial-position disclosures — the customer must never see these.
+    r"cash\s+position|our\s+finances|financial\s+(?:position|situation|health|standing|constraints?)|"
+    r"cannot\s+afford|can'?t\s+afford|unable\s+to\s+afford|insufficient\s+funds|lack\s+of\s+funds|"
     r"ability\s+to\s+fulfill|fulfill(?:ing)?\s+future\s+orders|"
     r"inventory\s+(?:levels?|management)|keep\s+an?\s+eye\s+on\s+(?:our\s+)?(?:stock|inventory)|"
-    r"replenish(?:ing|ment)?\s+(?:our\s+)?(?:stock|inventory)", re.IGNORECASE)
+    r"replenish(?:ing|ment)?\s+(?:our\s+)?(?:stock|inventory)|"
+    # Internal restock/supplier-order logistics — customer sees only the delivery date.
+    r"(?:successfully\s+)?ordered\s+\d[\d,]*\s+units|placed\s+an\s+order\s+for\s+\d|"
+    r"order(?:ed|ing)?\s+\d[\d,]*\s+units", re.IGNORECASE)
+
+# A trailing "due to / because of ... <financial keyword>" reason clause — strip just
+# the reason, keeping the main statement (e.g. "...unable to fulfill the order at this
+# time due to our cash position." -> "...unable to fulfill the order at this time.").
+_REASON_TAIL_RE = re.compile(
+    r"[\s,]*(?:due to|because of|owing to|as a result of|because)\b[^.?!]*?"
+    r"(?:cash|financ\w*|funds?|afford|budget|monetary)[^.?!]*",
+    re.IGNORECASE)
 
 # Conditional connector + an operational noun in the SAME clause = hedge about capacity.
 _OPS_CONDITIONAL_RE = re.compile(
@@ -1059,6 +1073,8 @@ def _strip_hedge_clauses(sentence: str) -> str:
     """Remove only the offending clause(s) from a sentence, keeping the rest (so a
     delivery date inside a hedged sentence survives). Returns "" if nothing useful
     remains or only a dangling subordinate fragment is left."""
+    # First drop any trailing financial "due to ..." reason clause, keeping the rest.
+    sentence = _REASON_TAIL_RE.sub("", sentence)
     clauses = _CLAUSE_SPLIT_RE.split(sentence)[0::2]
     keep = [not _is_operational_hedge(c) for c in clauses]
     if all(keep):
@@ -1127,6 +1143,19 @@ def _recompose_customer_response(raw_text: str, request_text: str, as_of_date: s
         return _strip_internal_code(raw_text)
 
 
+_MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__", re.DOTALL)
+_MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+", re.MULTILINE)
+
+
+def _strip_markdown(text: str) -> str:
+    """Remove Markdown emphasis/heading markup so the customer message reads as plain
+    text (e.g. "**A4 paper**" -> "A4 paper", "**Subtotal:**" -> "Subtotal:")."""
+    text = _MD_BOLD_RE.sub(lambda m: m.group(1) or m.group(2) or "", text)
+    text = text.replace("**", "").replace("__", "")  # clean up any stray markers
+    text = _MD_HEADING_RE.sub("", text)
+    return text
+
+
 def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: str) -> str:
     """
     Validate the orchestrator's final answer before it reaches the customer:
@@ -1135,6 +1164,7 @@ def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: st
          message projects confidence (drops "we keep monitoring the inventory",
          "need to check with our supplier", "depending on our cash flow", etc.),
          while preserving delivery dates and pricing.
+      3. Always strip Markdown markup (**bold**, headings) so the message is plain text.
     """
     text = raw_text.strip()
     if _contains_internal_code(text):
@@ -1143,7 +1173,7 @@ def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: st
     scrubbed = _scrub_operational_uncertainty(text)
     if scrubbed != text:
         print("WARN (_finalize_customer_response): removed internal operational/uncertainty language.")
-    return scrubbed.strip()
+    return _strip_markdown(scrubbed).strip()
 
 # Domain lexicon of discriminating item keywords (catalog attributes / product nouns)
 # plus common customer terms for items we don't stock — so a dropped request item
@@ -1299,39 +1329,88 @@ Workflow:
 
   5. Call final_answer(...) EXACTLY ONCE, passing a single composed, natural-language
      string addressed to the customer. The string must include:
-       - Each item on its own line in this EXACT labeled format, so gross, discount,
-         and net are unambiguous (use calculate_quote_total's per-line fields verbatim):
+       - Begin with this EXACT greeting and intro line, so every response opens
+         consistently:
+             Dear Customer,
+
+             Thank you for your order request. Here is the quote for your requested items:
+       - End with this EXACT closing, so every response signs off consistently:
+             Best Regards,
+             Munder Difflin Sales Team
+       - List each quoted item as its OWN block, separated from the next by a blank
+         line, in this EXACT labeled format (use calculate_quote_total's per-line fields
+         verbatim):
              [Item name]: [quantity] [units] at $[unit_price] each
-               Gross: $[gross]
+               Gross Amount: $[gross]
                Discount: [discount_rate as %]% ($[discount])
-               Net: $[net]
-         Map the fields directly: Gross = "gross", the percentage = "discount_rate"
-         (e.g. 0.10 -> 10%), the amount = "discount", Net = "net". If a line has no
+               Net Amount: $[net]
+         Map the fields directly: Gross Amount = "gross", the percentage = "discount_rate"
+         (e.g. 0.10 -> 10%), the amount = "discount", Net Amount = "net". If a line has no
          discount, show "Discount: 0% ($0.00) - No Discount Applied.".
-       - Then totals, copied EXACTLY from THIS request's calculate_quote_total result:
-         Subtotal (= "subtotal" = sum of the per-line Gross), Total Discount
-         (= "total_discount" = sum of the per-line Discount), and Grand Total
-         (= "total" = sum of the per-line Net). Do NOT recompute, re-add, round, or
-         carry over numbers from any prior request. Grand Total must equal Subtotal
-         minus Total Discount because those are the exact values the tool returned.
-       - If an item requires a restock, ONLY mention the customer-facing delivery estimate 
-         (e.g. your item is in the process of being restocked and is expected to be delivered
-         by the legitimate estimated delivery date.)
-         Do NOT describe restocking as a problem or explain the internal stock situation.
+         If a quoted item is a SUBSTITUTE for something the customer named, append
+         " (alternative for [customer's original item])" to that item's first line, e.g.:
+             Cardstock: 1000 sheets at $0.15 each (alternative for matte paper)
+               Gross Amount: $[gross]
+               Discount: [discount_rate as %]% ($[discount])
+               Net Amount:  $[net]
+       - Then the totals, introduced by this EXACT lead-in line (always include it, so
+         every quote is consistent):
+             The total cost for your order is as follows:
+               Subtotal: $[subtotal]
+               Total Discount: $[total_discount]
+               Grand Total: $[total]
+         copied EXACTLY from THIS request's calculate_quote_total result
+         (Subtotal = "subtotal" = sum of the per-line Gross Amount; Total Discount =
+         "total_discount" = sum of the per-line Discount; Grand Total = "total" = sum of
+         the per-line Net Amount). Do NOT recompute, re-add, round, or carry over numbers
+         from any prior request. Grand Total must equal Subtotal minus Total Discount
+         because those are the exact values the tool returned.
+       - Two different out-of-stock situations — route each to the correct path:
+         (i) Out of stock but BEING restocked and will arrive (it has a delivery date):
+             treat it as a QUOTED item and add this EXACT line (one per such item),
+             always naming the SPECIFIC item — never be vague (not "some items"):
+                 Please note that your [Item name] is in the process of being restocked
+                 and your order is expected to be delivered by [expected delivery date].
+             You MAY say it is out of stock / being restocked, but the only restock
+             detail you may share is the expected DELIVERY DATE. Do NOT reveal internal
+             ordering/replacement logistics — how many units were ordered, that a
+             supplier order was placed, or what replacement Munder Difflin is making or
+             will make (e.g. never write "we have successfully ordered 100 units").
+         (ii) Out of stock and NOT being restocked / cannot be fulfilled (no delivery
+             date): do NOT use the restock line — instead handle it in the
+             "currently unavailable" section below (with a recommended alternative).
        - Professional, concise tone. If unfulfilled, explain why (e.g., item not
          in catalog, insufficient stock that could not be restocked, or affordability).
        - Account for EVERY item in the original request. Each requested item must be
-         either (a) quoted, or (b) explicitly acknowledged as unavailable with a brief
-         reason and a suggested closest alternative (e.g. "A3 paper is not currently
-         in our catalog; we recommend A4 paper instead"). Do NOT silently omit any
-         requested item. Do NOT hallucinate for this.   
+         either (a) quoted, or (b) acknowledged as unavailable. Do NOT silently omit any
+         requested item. Do NOT hallucinate for this.
+       - If any requested item cannot be fulfilled — not in the catalog, OR out of stock
+         and NOT being restocked (no delivery date) — list them together AFTER the quoted
+         items using this EXACT format (one bullet per item; include a recommended
+         alternative in parentheses when one exists, otherwise "currently not available").
+         Items that ARE being restocked with a delivery date do NOT go here; they are
+         quoted with the restock delivery line above.
+             Unfortunately, some requested items are currently unavailable:
+             - [the customer's unavailable item]: out of stock (we recommend using [alternative])
+             - [the customer's unavailable item]: out of stock (currently not available)
+         Use the ACTUAL item names the customer requested that cannot be fulfilled — the
+         bracketed text above is a placeholder, not a literal value. Show one bullet per
+         unavailable item: the first form when a recommended alternative exists, the
+         second when none does. When you quote a recommended alternative elsewhere in the
+         quote, label it "(alternative for [original item])" so the customer can connect them.
      The affordability decision (whether to record the sale) is INTERNAL and must be
      based on the actual cash_balance figure from step 4 — never on an invented or
      paraphrased financial state, and never claim the balance is negative/zero unless
      the real figure is in fact <= 0. The customer-facing message itself must NOT
      disclose the company's cash position, financial health, or internal systems. If an
-     order cannot be fulfilled for affordability reasons, say only that "we are unable to
-     fulfill this order at this time" — do not mention cash, cash flow, or finances.
+     order cannot be fulfilled for affordability reasons, decline the WHOLE order with
+     exactly "we are unable to fulfill this order at this time" (even if some items are
+     individually available) — never mention cash, cash flow, cash position, funds,
+     budget, affordability, or finances, and never give a financial reason ("due to our
+     cash position", etc.). After that statement, invite the customer to resubmit their
+     order: include a specific resubmission date ONLY if it is known when Munder Difflin
+     will be able to afford the order; if that date is not available, simply ask the
+     customer to resubmit their order at a later date (give no reason).
 
 Rules:
   - Use EXACT item names from the catalog in every tool call.
@@ -1371,6 +1450,10 @@ Rules:
     calculate_quote_total returned different items or quantities, re-issue it with the
     correct list and use the corrected result. The quote must never contain an item the
     customer did not request.
+  - Write the final answer in PLAIN TEXT only. Do NOT use Markdown or any markup:
+    no **bold** or asterisks, no backticks, no "#" headings, no tables. Item names,
+    labels, and totals must appear as ordinary text (e.g. "A4 paper:" not "**A4 paper**",
+    "Subtotal:" not "**Subtotal:**").
 """
     raw = orchestrator.run(prompt)
     final = _finalize_customer_response(str(raw), request_text, as_of_date)
