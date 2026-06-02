@@ -1299,20 +1299,21 @@ Workflow:
 
   5. Call final_answer(...) EXACTLY ONCE, passing a single composed, natural-language
      string addressed to the customer. The string must include:
-       - Each item is on its own line: quantity, unit price, and the line's
-         PRE-DISCOUNT amount (quantity × unit price = the "gross" field). You may
-         note the line's bulk-discount rate, but the dollar figure shown on the
-         line must be the pre-discount amount, so the line amounts add up to the
-         Subtotal. Do NOT print a post-discount ("net") figure as the line total —
-         the Subtotal is a pre-discount sum, and mixing the two is what confuses
-         customers.
-       - Then Subtotal, Total Discount, and Grand Total, copied EXACTLY from THIS
-         request's calculate_quote_total result (Subtotal = "subtotal" = the sum of
-         the pre-discount line amounts; Total Discount = "total_discount"; Grand
-         Total = "total"). Do NOT recompute, re-add, round, or carry over numbers
-         from any prior request. Grand Total must equal Subtotal minus Total Discount
-         because those are the exact values the tool returned. Apply the discount
-         once here, not per line.
+       - Each item on its own line in this EXACT labeled format, so gross, discount,
+         and net are unambiguous (use calculate_quote_total's per-line fields verbatim):
+             [Item name]: [quantity] [units] at $[unit_price] each
+               Gross: $[gross]
+               Discount: [discount_rate as %]% ($[discount])
+               Net: $[net]
+         Map the fields directly: Gross = "gross", the percentage = "discount_rate"
+         (e.g. 0.10 -> 10%), the amount = "discount", Net = "net". If a line has no
+         discount, show "Discount: 0% ($0.00) - No Discount Applied.".
+       - Then totals, copied EXACTLY from THIS request's calculate_quote_total result:
+         Subtotal (= "subtotal" = sum of the per-line Gross), Total Discount
+         (= "total_discount" = sum of the per-line Discount), and Grand Total
+         (= "total" = sum of the per-line Net). Do NOT recompute, re-add, round, or
+         carry over numbers from any prior request. Grand Total must equal Subtotal
+         minus Total Discount because those are the exact values the tool returned.
        - If an item requires a restock, ONLY mention the customer-facing delivery estimate 
          (e.g. your item is in the process of being restocked and is expected to be delivered
          by the legitimate estimated delivery date.)
