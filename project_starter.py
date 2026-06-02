@@ -1145,6 +1145,74 @@ def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: st
         print("WARN (_finalize_customer_response): removed internal operational/uncertainty language.")
     return scrubbed.strip()
 
+# Domain lexicon of discriminating item keywords (catalog attributes / product nouns)
+# plus common customer terms for items we don't stock — so a dropped request item
+# (e.g. "A3 paper", "balloons", "tickets") is still detected by the completeness check.
+_ITEM_KEYWORDS = {
+    # paper types / attributes
+    "a4", "a3", "letter-sized", "cardstock", "colored", "glossy", "matte", "recycled",
+    "eco-friendly", "poster", "banner", "kraft", "construction", "wrapping", "glitter",
+    "decorative", "letterhead", "legal", "crepe", "photo", "uncoated", "butcher",
+    "heavyweight", "patterned", "cardboard", "printer", "copy",
+    # products / non-catalog customer terms
+    "plate", "cup", "napkin", "cover", "envelope", "notepad", "invitation",
+    "flyer", "streamer", "washi", "folder", "balloon", "ticket", "sticker",
+}
+
+
+def extract_item_keywords(text: str) -> set:
+    """Best-effort: return the set of known item keywords present in `text`. Matches
+    whole words and simple plurals. This is a heuristic completeness signal, not a
+    parser, so it can miss items it has no keyword for."""
+    t = (text or "").lower()
+    return {
+        kw for kw in _ITEM_KEYWORDS
+        if re.search(r"\b" + re.escape(kw) + r"(?:e?s)?\b", t)
+    }
+
+
+def _llm_confirm_completeness(request_text: str, response_text: str) -> bool:
+    """Semantic confirmation: ask the model which requested items the response fails to
+    address. Understands synonyms and catalog remapping (e.g. "printer paper" addressed
+    by quoting "A4 paper"), so it can veto keyword false positives. Fails OPEN if the
+    checker errors, so a checker hiccup can't drop a good response."""
+    instruction = (
+        "Compare a customer's paper-supply REQUEST with our customer-facing RESPONSE.\n"
+        "List every distinct item the customer asked for that the RESPONSE does NOT "
+        "address in any way. An item counts as ADDRESSED if the response quotes/prices "
+        "it, declines it, marks it unavailable, OR maps it to a catalog product "
+        "(e.g. 'printer paper' is addressed by quoting 'A4 paper'; 'cardboard' by "
+        "'Cardstock').\n"
+        'Reply with ONLY JSON: {"missing": ["<item>", ...]}  (empty list if all addressed).\n\n'
+        f"REQUEST:\n{request_text}\n\nRESPONSE:\n{response_text}"
+    )
+    try:
+        result = model.generate(
+            [{"role": "user", "content": [{"type": "text", "text": instruction}]}]
+        )
+        content = result.content if hasattr(result, "content") else str(result)
+        match = re.search(r"\{.*\}", str(content), re.DOTALL)
+        missing = [str(x) for x in (json.loads(match.group(0)).get("missing", []) if match else [])]
+    except Exception as e:
+        print(f"WARN (validate_response_completeness): checker failed, assuming complete: {e}")
+        return True
+    if missing:
+        print(f"WARNING (validate_response_completeness): response does not address: {missing}")
+        return False
+    return True
+
+
+def validate_response_completeness(request_text: str, response_text: str) -> bool:
+    """Hybrid completeness check. First a cheap keyword pass; only if it SUSPECTS a
+    missing item do we spend a model call to confirm semantically (which also vetoes
+    keyword false positives from catalog remapping). Non-destructive — warns, never
+    blocks."""
+    suspected = extract_item_keywords(request_text) - extract_item_keywords(response_text)
+    if not suspected:
+        return True  # fast path — no model call
+    return _llm_confirm_completeness(request_text, response_text)
+
+
 
 def call_multi_agent_system(request_text: str, as_of_date: str) -> str:
     """Entry point used by run_test_scenarios. Returns the final customer-facing quote text."""
@@ -1304,7 +1372,10 @@ Rules:
     customer did not request.
 """
     raw = orchestrator.run(prompt)
-    return _finalize_customer_response(str(raw), request_text, as_of_date)
+    final = _finalize_customer_response(str(raw), request_text, as_of_date)
+    # Non-destructive completeness check: warn if any requested item looks unaddressed.
+    validate_response_completeness(request_text, final)
+    return final
 
 
 # Run your test scenarios by writing them here. Make sure to keep track of them.
