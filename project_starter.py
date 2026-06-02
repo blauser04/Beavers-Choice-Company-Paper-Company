@@ -590,6 +590,7 @@ def search_quote_history(search_terms: List[str], limit: int = 20) -> List[Dict]
 ########################
 ########################
 
+# Set up and load your env parameters and instantiate your model.
 import json
 import re
 from smolagents import ToolCallingAgent, CodeAgent, OpenAIServerModel, tool
@@ -608,7 +609,7 @@ ITEM_PRICE_LOOKUP: Dict[str, float] = {item["item_name"]: item["unit_price"] for
 ITEM_CATEGORY_LOOKUP: Dict[str, str] = {item["item_name"]: item["category"] for item in paper_supplies}
 ALL_ITEM_NAMES: List[str] = [item["item_name"] for item in paper_supplies]
 
-
+#calculate bulk discount rate
 def _bulk_discount_rate(quantity: int) -> float:
     """Bulk discount tiers — applied per-line-item based on the line's quantity."""
     if quantity >= 1000:
@@ -1090,7 +1091,7 @@ Workflow:
          "cash_balance" number from the returned JSON and use it for your INTERNAL
          affordability decision only (do not repeat it to the customer). The company
          can afford the order only if cash_balance minus any restock cost stays at or
-         above zero.
+         above zero. DO NOT allow the LLM to paraphrase.
      (b) If healthy, record_sale, passing the priced line items as JSON
          ([{{"item_name": "...", "quantity": N, "total_price": net_from_step_3}}, ...])
          and as_of_date={as_of_date}.
