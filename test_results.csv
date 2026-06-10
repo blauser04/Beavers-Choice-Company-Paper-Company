@@ -1,376 +1,324 @@
 request_id,request_date,cash_balance,inventory_value,response
 1,2025-04-01,45121.45,4875.30,"Dear Customer,
 
-Thank you for your order of paper supplies for the ceremony. We are pleased to provide the following items:
+Thank you for your order request. Here is the quote for your requested items:
 
-- Glossy paper: 200 units at $0.20 per unit (Net Cost: $38.00; Discount: $2.00)
-- Cardstock: 100 units at $0.15 per unit (Net Cost: $14.25; Discount: $0.75)
-- Colored paper: 100 units at $0.10 per unit (Net Cost: $9.50; Discount: $0.50)
+Glossy paper: 200 sheets at $0.20 each
+Gross Amount: $40.00
+Discount: 5% ($2.00)
+Net Amount: $38.00
 
+Cardstock: 100 sheets at $0.15 each
+Gross Amount: $15.00
+Discount: 5% ($0.75)
+Net Amount: $14.25
+
+Colored paper: 100 sheets at $0.10 each
+Gross Amount: $10.00
+Discount: 5% ($0.50)
+Net Amount: $9.50
+
+The total cost for your order is as follows:
 Subtotal: $65.00
 Total Discount: $3.25
 Grand Total: $61.75
 
-Your order is expected to be delivered by April 15, 2025.
+Please note that your order is expected to be delivered by April 15, 2025.
 
-Thank you for choosing Munder Difflin! If you have any questions, feel free to reach out.
-
-Best regards,
+Best Regards,
 Munder Difflin Sales Team"
-2,2025-04-03,45075.70,4875.30,"Dear Customer,
+2,2025-04-03,45121.45,4875.30,"Dear Customer,
 
-Thank you for your order! Here are the details:
-- 500 sheets of Poster paper at $0.25 each, totaling $112.50 (after a discount of $12.50)
-- 300 rolls of Party streamers at $0.05 each, totaling $14.25 (after a discount of $0.75)
+Thank you for your order request.
 
-Subtotal: $140.00
-Total Discount: $13.25
-Grand Total: $126.75
+Unfortunately, we are unable to fulfill this order at this time. Please place your order for these item(s) at a later time.
 
-We estimate the delivery for Party streamers to be by April 7, 2025. The Poster paper will also be delivered as soon as we restock it.
-
-Thank you for choosing Munder Difflin!
-Best regards,
-The Munder Difflin Team"
-3,2025-04-04,44950.70,4925.30,"Dear Customer,
-
-Thank you for your order. We have successfully processed your request for 10,000 sheets of A4 paper. Below are the details:
-
-Item: A4 paper
-Quantity: 10,000 sheets
-Unit Price: $0.05
-Discount Applied: 15%
-Subtotal: $500.00
-Total Discount: $75.00
-Grand Total: $425.00
-
-Your order will be scheduled for delivery by April 15, 2025.
-
-Thank you for choosing Munder Difflin!
-
-Best regards,
+Best Regards,
 Munder Difflin Sales Team"
-4,2025-04-05,45029.33,4838.55,"Dear Customer,
+3,2025-04-04,45116.45,4880.30,"Dear Customer,
 
-Thank you for your order. Here are the details:
+Thank you for your order request. Here is the quote for your requested items:
 
-- Cardstock (500 sheets): $0.15 per sheet, totaling $67.50 after a 10% discount.
-- A4 Paper (250 sheets): $0.05 per sheet, totaling $11.88 after a 5% discount.
+Unfortunately, the following item(s) are currently unavailable:
+- A4 paper
+- A3 paper
+- Printer paper
+Please place your order for these item(s) at a later time.
 
-Summary:
-- Subtotal (before discount): $87.50
-- Total Discounts Applied: $8.12
-- Grand Total (after discount): $79.38
-
-The estimated delivery date for the 'Cardstock' restock is April 5, 2025.
-
-Thank you for choosing Munder Difflin!
-
-Best regards,
-Sales Team"
-5,2025-04-05,45053.08,4797.55,"Dear Customer,
-
-Thank you for your order. Here are the details of your purchase:
-
-1. Colored paper: 500 sheets at $0.10 each for a total of $45.00
-2. Cardstock: 300 sheets at $0.15 each for a total of $42.75
-3. Decorative adhesive tape (washi tape): 200 rolls at $0.20 each for a total of $38.00
-
-Subtotal: $135.00
-Total discount: $9.25
-Grand total: $125.75
-
-Please note that the cardstock and decorative adhesive tape will be restocked and are estimated to arrive by April 9, 2025.
-
-We appreciate your business and look forward to serving you again.
-
-Sincerely,
+Best Regards,
 Munder Difflin Sales Team"
-6,2025-04-06,45068.38,4767.55,"Dear Customer,
+4,2025-04-05,45115.70,4881.05,"Dear Customer,
 
-Thank you for your order placed on April 6, 2025. We have successfully recorded your order for the following items:
-- 500 sheets of Construction paper at a net price of $31.50
-- 300 sheets of Standard copy paper at a net price of $11.40
-- 200 sheets of Cardstock at a net price of $28.50
+Thank you for your order request. Here is the quote for your requested items:
 
-Subtotal: $77.00
-Total Discount: $5.60
-Grand Total: $71.40
+Cardstock: 500 sheets at $0.15 each
+Gross Amount: $75.00
+Discount: 10% ($7.50)
+Net Amount: $67.50
 
-Please note that the Construction paper and Standard copy paper will be restocked and are expected to be delivered by April 10, 2025.
+A4 paper: 250 sheets at $0.05 each
+Gross Amount: $12.50
+Discount: 5% ($0.62)
+Net Amount: $11.88
 
-If you have any further questions or need assistance, please do not hesitate to reach out.
+The total cost for your order is as follows:
+Subtotal: $87.50
+Total Discount: $8.12
+Grand Total: $79.38
 
-Best regards,
+Please note that your order is expected to be delivered by April 15, 2025.
+
+Best Regards,
 Munder Difflin Sales Team"
-7,2025-04-07,45390.78,4390.15,"Dear Customer,
+5,2025-04-05,45075.70,4881.05,"Dear Customer,
 
-Thank you for your order! Here are the details:
+Thank you for your order request. Here is the quote for your requested items:
 
-- 500 sheets of Glossy paper: $90.00 (10% discount applied)
-- 1000 sheets of Matte paper: $153.00 (15% discount applied)
-- 300 sheets of Large poster paper (24x36 inches): $285.00 (5% discount applied)
-- 200 sheets of 250 gsm cardstock: $57.00 (5% discount applied)
+Colored Paper: 500 sheets at $0.10 each
+Gross Amount: $50.00
+Discount: 10% ($5.00)
+Net Amount: $45.00
 
-Subtotal: $640.00
-Total Discount: $55.00
-Grand Total: $585.00
+Cardstock: 300 sheets at $0.15 each
+Gross Amount: $45.00
+Discount: 5% ($2.25)
+Net Amount: $42.75
 
-All items will be restocked and are expected to be delivered by April 11, 2025.
+The total cost for your order is as follows:
+Subtotal: $95.00
+Total Discount: $7.25
+Grand Total: $87.75
 
-Thank you for choosing Munder Difflin. We look forward to supporting your exhibition!
+Please note that your order is expected to be delivered by 2025-04-09.
 
-Best regards,
+Unfortunately, the following item(s) are currently unavailable:
+- Decorative adhesive tape (washi tape)
+Please place your order for these item(s) at a later time.
+
+Best Regards,
 Munder Difflin Sales Team"
-8,2025-04-07,45306.58,4371.35,"Dear Customer,
+6,2025-04-06,45107.95,4836.05,"Dear Customer,
 
-Thank you for your order. Below are the details for your requested paper supplies for the upcoming ceremony:
+Thank you for your order request. Here is the quote for your requested items:
 
-- **Glossy paper**: 500 sheets at $0.20 each.
-  - Gross Total: $100.00
-  - Discount: 10% ($10.00)
-  - Net Total: $90.00
+Construction paper: 500 sheets at $0.07 each
+Gross Amount: $35.00
+Discount: 10% ($3.50)
+Net Amount: $31.50
 
-- **Matte paper**: 1000 sheets at $0.18 each.
-  - Gross Total: $180.00
-  - Discount: 15% ($27.00)
-  - Net Total: $153.00
+A4 paper: 300 sheets at $0.05 each
+Gross Amount: $15.00
+Discount: 5% ($0.75)
+Net Amount: $14.25
 
-- **Colored paper**: 2000 sheets at $0.10 each.
-  - Gross Total: $200.00
-  - Discount: 15% ($30.00)
-  - Net Total: $170.00
+Cardstock: 200 sheets at $0.15 each
+Gross Amount: $30.00
+Discount: 5% ($1.50)
+Net Amount: $28.50
 
-- **Recycled paper**: 3000 sheets at $0.08 each.
-  - Gross Total: $240.00
-  - Discount: 15% ($36.00)
-  - Net Total: $204.00
+The total cost for your order is as follows:
+Subtotal: $80.00
+Total Discount: $5.75
+Grand Total: $74.25
 
-**Subtotal**: $720.00  
-**Total Discount**: $103.00  
-**Grand Total**: $617.00  
+Please note that your order is expected to be delivered by April 10, 2025.
 
-The items will be delivered as follows:
-- Glossy paper and Matte paper: Estimated delivery by April 14, 2025.
-- Colored paper and Recycled paper: Estimated delivery by April 17, 2025.
-
-We appreciate your business and look forward to serving you again.
-
-Best regards,  
+Best Regards,
 Munder Difflin Sales Team"
-9,2025-04-07,45315.08,4361.35,"Dear Customer,
+7,2025-04-07,45488.85,4428.65,"Dear Customer,
 
-Thank you for your order. Here is the summary of your purchase:
+Thank you for your order request. Here is the quote for your requested items:
 
-- 200 sheets of A4 paper at $0.05 each, bringing the total to $9.50 (after a 5% discount).
-- 100 sheets of Glossy paper at $0.20 each, for a total of $19.00 (after a 5% discount).
-- 50 units of Envelopes at $0.05 each, totaling $2.50.
+Glossy paper: 500 sheets at $0.20 each
+Gross Amount: $100.00
+Discount: 10% ($10.00)
+Net Amount: $90.00
 
-The subtotal for all items is $32.50, with a total discount of $1.50 applied. Therefore, the grand total for your order is $31.00.
+Large poster paper (24x36 inches): 300 sheets at $1.00 each
+Gross Amount: $300.00
+Discount: 5% ($15.00)
+Net Amount: $285.00
 
-We estimate delivery of your supplies by April 10, 2025.
+Cardstock: 200 sheets at $0.15 each
+Gross Amount: $30.00
+Discount: 5% ($1.50)
+Net Amount: $28.50
 
-Thank you for choosing Munder Difflin!"
-13,2025-04-08,45321.08,4351.35,"Dear Customer,
+The total cost for your order is as follows:
+Subtotal: $430.00
+Total Discount: $26.50
+Grand Total: $403.50
 
-Thank you for your order! Here are the details:
+Please note that your order is expected to be delivered by April 11, 2025.
 
-- A4 paper: 500 sheets at $0.05 each, totaling $22.50 (after a 10% discount).
-- Cardstock: 200 sheets at $0.15 each, totaling $28.50 (after a 5% discount).
+Unfortunately, the following item(s) are currently unavailable:
+- Matte paper
+Please place your order for these item(s) at a later time.
 
+Best Regards,
+Munder Difflin Sales Team"
+8,2025-04-07,45415.85,4428.65,"Dear Customer,
+
+Thank you for your order request. Here is the quote for your requested items:
+
+Glossy paper: 500 units at $0.20 each
+Gross Amount: $100.00
+Discount: 10% ($10.00)
+Net Amount: $90.00
+
+Matte paper: 1000 units at $0.18 each
+Gross Amount: $180.00
+Discount: 15% ($27.00)
+Net Amount: $153.00
+
+Recycled paper: 3000 units at $0.08 each
+Gross Amount: $240.00
+Discount: 15% ($36.00)
+Net Amount: $204.00
+
+The total cost for your order is as follows:
+Subtotal: $520.00
+Total Discount: $73.00
+Grand Total: $447.00
+
+Please note that your order is expected to be delivered by April 14, 2025.
+
+Unfortunately, the following item(s) are currently unavailable:
+- Colored paper
+Please place your order for these item(s) at a later time.
+
+Best Regards,
+Munder Difflin Sales Team"
+9,2025-04-07,45393.35,4448.65,"Dear Customer,
+
+Thank you for your order request. Here is the quote for your requested items:
+
+A4 paper: 200 sheets at $0.05 each
+Gross Amount: $10.00
+Discount: 5% ($0.50)
+Net Amount: $9.50
+
+Glossy paper: 100 sheets at $0.20 each
+Gross Amount: $20.00
+Discount: 5% ($1.00)
+Net Amount: $19.00
+
+Envelopes: 50 units at $0.05 each
+Gross Amount: $2.50
+Discount: 0% ($0.00) - No Discount Applied.
+Net Amount: $2.50
+
+The total cost for your order is as follows:
+Subtotal: $32.50
+Total Discount: $1.50
+Grand Total: $31.00
+
+Please note that your order is expected to be delivered by October 17, 2023.
+
+Best Regards,
+Munder Difflin Sales Team"
+13,2025-04-08,45407.95,4430.05,"Dear Customer,
+
+Thank you for your order request. Here is the quote for your requested items:
+
+A4 paper: 500 sheets at $0.05 each
+Gross Amount: $25.00
+Discount: 10% ($2.50)
+Net Amount: $22.50
+
+Cardstock: 200 sheets at $0.15 each
+Gross Amount: $30.00
+Discount: 5% ($1.50)
+Net Amount: $28.50
+
+The total cost for your order is as follows:
 Subtotal: $55.00
 Total Discount: $4.00
 Grand Total: $51.00
 
-Please note that the Cardstock is currently being restocked and will be delivered by April 12, 2025. The A4 paper is readily available and will be included with the shipment.
-
-Thank you for choosing Munder Difflin!
-
-Best regards,
-Munder Difflin Sales Team"
-12,2025-04-08,45334.08,4354.35,"Dear Customer,
-
-Thank you for your order! Here are the details:
-- Cardstock: 200 sheets at $0.15 each (Net amount: $28.50, 5% discount applied)
-- Standard Copy Paper: 500 sheets at $0.04 each (Net amount: $18.00, 10% discount applied)
-- Paper Napkins: 100 units at $0.02 each (Net amount: $1.90, 5% discount applied)
-
-Subtotal: $52.00
-Total Discount: $3.60
-Grand Total: $48.40
-
-Please note that Cardstock and Paper Napkins are currently being restocked and will be delivered on April 12, 2025.
-
-Thank you for choosing Munder Difflin!
-Best regards,
-The Munder Difflin Sales Team"
-10,2025-04-08,45304.33,4371.85,"Dear Customer,
-
-Thank you for your order. Here are the details of your request:
-- Glossy paper: 500 sheets at $0.20 each. Total = $100.00, Discount = $10.00, Net Total = $90.00
-- Cardstock: 300 sheets at $0.15 each. Total = $45.00, Discount = $2.25, Net Total = $42.75
-Subtotal: $145.00
-Total Discount: $12.25
-Grand Total: $132.75
-
-Both items will be restocked and delivered by April 12, 2025.
-
-Thank you for choosing Munder Difflin. If you have any questions, feel free to reach out.
-Best regards,
-Munder Difflin Sales Team"
-11,2025-04-08,45263.63,4381.85,"Dear Customer,
-
-Thank you for your order. You have requested the following items for your exhibition:
-
-- Glossy paper: 500 sheets at $0.20 each, totaling $90.00 (10% discount applied)
-- Matte paper: 300 sheets at $0.18 each, totaling $51.30 (5% discount applied)
-
-Subtotal: $154.00
-Total Discount: $12.70
-Grand Total: $141.30
-
-Please note that the estimated delivery date for your order is April 12, 2025.
-
-Thank you for choosing Munder Difflin. We appreciate your business, and if you have any further questions, feel free to reach out.
-
-Best regards,
-Munder Difflin Sales Team"
-14,2025-04-09,45176.73,4361.25,"Dear Customer,
-
-Thank you for your order! Here are the details:
-
-- A4 paper: 5,000 sheets at $0.05 each, net cost after a 15% discount: $212.50
-- Poster paper: 2,000 sheets at $0.25 each, net cost after a 15% discount: $425.00
-- Cardstock: 500 sheets at $0.15 each, net cost after a 10% discount: $67.50
-
-Subtotal: $825.00
-Total Discount: $120.00
-Grand Total: $705.00
-
-Please note the estimated delivery dates for your restocked items:
-- A4 paper: April 16, 2025
-- Poster paper: April 16, 2025
-- Cardstock: April 13, 2025
-
-Thank you for choosing Munder Difflin!
-Best regards,
-Munder Difflin Sales Team"
-15,2025-04-12,45019.23,4361.25,"Dear Customer,
-
-Thank you for your order of high-quality paper supplies for your upcoming demonstration. We are pleased to confirm your order as follows:
-
-- A4 paper: 10,000 sheets at $0.05 each, Net Total: $425.00
-- Colored paper: 5,000 sheets at $0.10 each, Net Total: $425.00
-- Cardstock: 500 reams at $0.15 each, Net Total: $67.50
-
-Subtotal: $1,075.00
-Total Discount: $157.50
-Grand Total: $917.50
-
-You can expect delivery of your items by April 15, 2025.
-
-Thank you for choosing Munder Difflin. If you have any further questions or need assistance, please do not hesitate to contact us.
+Please note that your order is expected to be delivered by April 12, 2025.
 
 Best Regards,
-The Munder Difflin Team"
-16,2025-04-13,45028.78,4361.25,"Dear Customer,
-
-Thank you for your order! Here is the summary of your request:
-
-- A4 Paper: 500 sheets at $0.05 each - Discount: 10% - Total: $22.50
-- Construction Paper: 200 sheets at $0.07 each - Discount: 5% - Total: $13.30
-- Poster Paper: 100 sheets at $0.25 each - Discount: 5% - Total: $23.75
-
-Subtotal: $64.00
-Total Discount: $4.45
-Grand Total: $59.55
-
-Please note that your A4 Paper is expected to be delivered by April 17, 2025, and the Poster Paper will arrive by April 14, 2025.
-
-Thank you for choosing Munder Difflin!
-
-Best regards,
 Munder Difflin Sales Team"
-17,2025-04-14,45043.68,4311.25,"Dear Customer,
+12,2025-04-08,45350.95,4485.05,"Dear Customer,
 
-Thank you for your order. Below are the details for the items you requested:
+Thank you for your order request. Here is the quote for your requested items:
 
-- **A4 paper**: 1000 sheets at $0.05 each - Total: $50.00 (15% discount applied, final price: $42.50)
-- **Colored paper**: 500 sheets at $0.10 each - Total: $50.00 (10% discount applied, final price: $45.00)
-- **Paper napkins**: 2000 napkins at $0.02 each - Total: $40.00 (15% discount applied, final price: $34.00)
-- **Paper cups**: 1000 cups at $0.08 each - Total: $80.00 (15% discount applied, final price: $68.00)
-- **Paper plates**: 500 plates at $0.10 each - Total: $50.00 (10% discount applied, final price: $45.00)
+Cardstock: 200 units at $0.15 each
+Gross Amount: $30.00
+Discount: 5% ($1.50)
+Net Amount: $28.50
 
-**Subtotal**: $270.00  
-**Total discount**: $35.50  
-**Grand total**: $234.50  
+A4 paper: 500 units at $0.05 each
+Gross Amount: $25.00
+Discount: 10% ($2.50)
+Net Amount: $22.50
 
-Estimated delivery dates are as follows:
-- A4 paper: April 18, 2025
-- Colored paper: April 18, 2025
-- Paper cups: April 18, 2025
-- Paper napkins: April 21, 2025
+Paper napkins: 100 units at $0.02 each
+Gross Amount: $2.00
+Discount: 5% ($0.10)
+Net Amount: $1.90
 
-Thank you for choosing Munder Difflin!"
-18,2025-04-14,45015.68,4320.75,"Dear Customer,
+The total cost for your order is as follows:
+Subtotal: $57.00
+Total Discount: $4.10
+Grand Total: $52.90
 
-Thank you for your order. Here are the details:
+Please note that your order is expected to be delivered by April 12, 2025.
 
-- 500 sheets of Cardstock at $0.15 each, totaling $67.50 (10% discount applied).
-- 1000 sheets of Standard copy paper at $0.04 each, totaling $34.00 (15% discount applied).
-- 200 sheets of Colored paper at $0.10 each, totaling $19.00 (5% discount applied).
-
-Subtotal: $135.00
-Total discount applied: $14.50
-Grand total: $120.50
-
-The estimated delivery dates are as follows:
-- Cardstock and Colored paper: April 18, 2025
-- Standard copy paper: April 21, 2025
-
-We appreciate your business and look forward to serving you again!
-
-Best regards,
+Best Regards,
 Munder Difflin Sales Team"
-19,2025-04-15,44911.68,4310.75,"Dear Customer,
+10,2025-04-08,45270.95,4565.05,"Dear Customer,
 
-Thank you for your order for the upcoming exhibition. Here are the details of your order:
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
 
-1. Glossy paper: 2000 sheets at $0.20 each, totaling $340.00 (after a 15% discount).
-2. Matte paper: 1500 sheets at $0.18 each, totaling $229.50 (after a 15% discount).
-3. Cardstock: 1000 sheets at $0.15 each, totaling $127.50 (after a 15% discount).
-
-Subtotal: $820.00
-Total Discount: $123.00
-Grand Total: $697.00
-
-All items are expected to be delivered by April 20, 2025.
-
-Thank you for choosing Munder Difflin!
-
-Best regards,
+Best Regards,
 Munder Difflin Sales Team"
-20,2025-04-17,45535.68,3911.75,"Dear Customer,
+11,2025-04-08,45270.95,4565.05,"Dear Customer,
 
-Thank you for your order request dated April 17, 2025, for your upcoming concert materials. We are pleased to provide you with a quote for the following supplies:
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
 
-- **Flyers**: 10,000 units at $0.15 each
-- **Large poster paper (24x36 inches)**: 2,000 units at $1.00 each
+Best Regards,
+Munder Difflin Sales Team"
+14,2025-04-09,45270.95,4565.05,"Dear Customer,
 
-Based on the bulk order discounts applied:
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
 
-- **Total for Flyers**: $1,500.00 (with a 15% discount of $225.00, net amount $1,275.00)
-- **Total for Large Poster Paper**: $2,000.00 (with a 15% discount of $300.00, net amount $1,700.00)
+Best Regards,
+Munder Difflin Sales Team"
+15,2025-04-12,45270.95,4565.05,"Dear Customer,
 
-The comprehensive details of your order are as follows:
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
 
-- **Subtotal**: $3,500.00
-- **Total Discount**: $525.00
-- **Grand Total**: $2,975.00
+Best Regards,
+Munder Difflin Sales Team"
+16,2025-04-13,45270.95,4565.05,"Dear Customer,
 
-We will ensure that your order is delivered promptly by May 15, 2025. Since we had to restock some items to meet your request, it is crucial we keep monitoring the inventory closely.
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
 
-Thank you for choosing Munder Difflin for your paper supply needs. Should you have any further questions or require adjustments to your order, please feel free to reach out. 
+Best Regards,
+Munder Difflin Sales Team"
+17,2025-04-14,45270.95,4565.05,"Dear Customer,
 
-Best Regards,  
-The Munder Difflin Sales Team"
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
+
+Best Regards,
+Munder Difflin Sales Team"
+18,2025-04-14,45270.95,4565.05,"Dear Customer,
+
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
+
+Best Regards,
+Munder Difflin Sales Team"
+19,2025-04-15,45270.95,4565.05,"Dear Customer,
+
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
+
+Best Regards,
+Munder Difflin Sales Team"
+20,2025-04-17,45270.95,4565.05,"Dear Customer,
+
+Thank you for your order request. We are unable to process your order at this time. Please resubmit your order at a later date.
+
+Best Regards,
+Munder Difflin Sales Team"

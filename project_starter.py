@@ -1235,7 +1235,7 @@ def _strip_restock_wording(text: str) -> str:
 _DELIVERY_ITEMS_RE = re.compile(
     r"your\s+(.+?)\s+(?:is|are)\s+expected to be delivered", re.IGNORECASE)
 _UNAVAIL_HEADER = "Unfortunately, the following item(s) are currently unavailable:"
-_UNAVAIL_FOOTER = "Please place your order at a later time."
+_UNAVAIL_FOOTER = "Please place your order for these item(s) at a later time."
 # A line that opens the unavailable section (tolerant of model wording variants, incl.
 # "...the following items were :" / "unable to fulfill the following items:").
 _UNAVAIL_HEADER_RE = re.compile(
@@ -1375,6 +1375,45 @@ def _ensure_delivery_or_notice(text: str) -> str:
     return text + "\n\n" + notice
 
 
+# Money in line items / totals (handles thousands separators).
+_GROSS_RE = re.compile(r"Gross Amount:\s*\$([\d,]+\.\d{2})", re.IGNORECASE)
+_LINE_DISCOUNT_RE = re.compile(r"Discount:\s*[^$\n]*\(\$([\d,]+\.\d{2})\)", re.IGNORECASE)
+_NET_RE = re.compile(r"Net Amount:\s*\$([\d,]+\.\d{2})", re.IGNORECASE)
+
+
+# A whole-order "unable to fulfill" decline (optionally followed by its resubmit line).
+_DECLINE_RE = re.compile(
+    r"(?:Unfortunately,?\s*)?we (?:are|were) unable to fulfill this order at this time[^.!?]*\.\s*"
+    r"(?:Please (?:place your order|resubmit)[^.!?]*\.\s*)?",
+    re.IGNORECASE)
+
+
+def _drop_whole_order_decline_when_quoted(text: str) -> str:
+    """The whole-order decline ("we are unable to fulfill this order at this time") is only
+    valid when NOTHING is quoted. If the order has a quote (totals present), the order is
+    being fulfilled — remove the contradictory decline (and its negative stock wording)."""
+    if "Grand Total" not in text:
+        return text  # genuine whole-order decline (no quote) — keep it
+    return _DECLINE_RE.sub("", text)
+
+
+def _recompute_totals_from_lines(text: str) -> str:
+    """The Subtotal / Total Discount / Grand Total must equal the sum of the DISPLAYED
+    line items. The orchestrator sometimes prices items it doesn't quote (unavailable
+    items, or a unit it double-converted), inflating the totals. Recompute the totals
+    from the shown line items so they always reconcile with what the customer sees."""
+    grosses = [float(m.group(1).replace(",", "")) for m in _GROSS_RE.finditer(text)]
+    nets = [float(m.group(1).replace(",", "")) for m in _NET_RE.finditer(text)]
+    discounts = [float(m.group(1).replace(",", "")) for m in _LINE_DISCOUNT_RE.finditer(text)]
+    if not grosses or "Grand Total" not in text:
+        return text
+    sub, disc, grand = round(sum(grosses), 2), round(sum(discounts), 2), round(sum(nets), 2)
+    text = re.sub(r"(Subtotal:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${sub:,.2f}", text)
+    text = re.sub(r"(Total Discount:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${disc:,.2f}", text)
+    text = re.sub(r"(Grand Total:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${grand:,.2f}", text)
+    return text
+
+
 # Section markers that must each begin their own paragraph (a blank line before them).
 # The model sometimes runs these onto the greeting/intro line — especially when every
 # item is unavailable — producing "...order request. Unfortunately, ..." with no spacing.
@@ -1418,11 +1457,13 @@ def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: st
     if scrubbed != text:
         print("WARN (_finalize_customer_response): removed internal operational/uncertainty language.")
     cleaned = _strip_markdown(scrubbed)
+    cleaned = _drop_whole_order_decline_when_quoted(cleaned)
     cleaned = _reroute_dateless_delivery(cleaned)
     cleaned = _dedupe_delivered_from_unavailable(cleaned)
     cleaned = _dedupe_quoted_from_unavailable(cleaned)
     cleaned = _normalize_unavailable_bullets(cleaned)
     cleaned = _ensure_delivery_or_notice(cleaned)
+    cleaned = _recompute_totals_from_lines(cleaned)
     return _normalize_paragraph_spacing(cleaned).strip()
 
 # Domain lexicon of discriminating item keywords (catalog attributes / product nouns)
@@ -1458,11 +1499,19 @@ def _llm_confirm_completeness(request_text: str, response_text: str) -> bool:
     checker errors, so a checker hiccup can't drop a good response."""
     instruction = (
         "Compare a customer's paper-supply REQUEST with our customer-facing RESPONSE.\n"
-        "List every distinct item the customer asked for that the RESPONSE does NOT "
-        "address in any way. An item counts as ADDRESSED if the response quotes/prices "
-        "it, declines it, marks it unavailable, OR maps it to a catalog product "
-        "(e.g. 'printer paper' is addressed by quoting 'A4 paper'; 'cardboard' by "
-        "'Cardstock').\n"
+        "List ONLY the requested items that the RESPONSE does not address in ANY way.\n"
+        "An item COUNTS AS ADDRESSED (do NOT list it) if the response does any of:\n"
+        "  - quotes/prices it (as a line item or in the totals), OR\n"
+        "  - names it in the 'currently unavailable' section, OR\n"
+        "  - gives it a delivery date, OR\n"
+        "  - maps it to a catalog product under a different name. Customers describe items "
+        "loosely; treat these as the SAME item: 'printer paper'/'white printer paper'/"
+        "'standard printer paper' = A4 paper or Standard copy paper; 'colorful/colored "
+        "construction paper' = Construction paper; 'colorful/colored cardstock' = Cardstock "
+        "or Colored paper; 'cardboard' = Cardstock; ignore color/size/quality adjectives "
+        "(white, colorful, high-quality, A4, A3) when matching.\n"
+        "Only list an item if NONE of its words appear anywhere in the response. When in "
+        "doubt, treat it as addressed (do NOT list it).\n"
         'Reply with ONLY JSON: {"missing": ["<item>", ...]}  (empty list if all addressed).\n\n'
         f"REQUEST:\n{request_text}\n\nRESPONSE:\n{response_text}"
     )
@@ -1501,11 +1550,13 @@ def call_multi_agent_system(request_text: str, as_of_date: str) -> str:
     for sub in (inventory_agent, quoting_agent, ordering_agent):
         sub.memory.steps = []
 
-    # Preload `json` into the orchestrator's sandbox. run() injects self.state into the
-    # executor namespace, so this makes `json` always defined — the CodeAgent often
-    # writes json.dumps(...) without an `import json`, which would otherwise raise
-    # "InterpreterError: The variable `json` is not defined."
+    # Preload helpers into the orchestrator's sandbox. run() injects self.state into the
+    # executor namespace. `json` avoids "variable `json` is not defined". `get_cash_balance`
+    # gives a RELIABLE float for the affordability decision, so the orchestrator never has
+    # to parse the ordering agent's free-text report (which varies and breaks string
+    # parsing / subscripting).
     orchestrator.state["json"] = json
+    orchestrator.state["get_cash_balance"] = get_cash_balance
 
     prompt = f"""
 You are the Munder Difflin sales orchestrator. A customer sent this request on {as_of_date}:
@@ -1523,6 +1574,13 @@ embed it as JSON text INSIDE the one task string. Examples:
                         '{{"item_name": "Cardstock", "quantity": 100}}]')
   result = ordering_agent('record sale as of {as_of_date} for these line items: '
                           '[{{"item_name": "A4 paper", "quantity": 200, "total_price": 9.50}}]')
+
+Each worker agent RETURNS a natural-language TEXT report (a plain string), NOT a dict or
+JSON object. NEVER subscript or index a worker's return value — e.g.
+financial_health_check_response['cash_balance'] or quote['total'] will raise
+"TypeError: string indices must be integers". Instead, READ the number you need from the
+text (e.g. the report says "cash balance of $41,466.63", so use 41466.63), or ask the
+worker to state just that value. Do your own arithmetic on the plain numbers you read.
 
 OFFICIAL PAPER CATALOG (use EXACT item_name strings from this list; if a
 customer describes something not in the catalog, suggest the closest match):
@@ -1570,13 +1628,15 @@ Workflow:
      final answer. Use each line's returned base-unit "quantity" for recording the sale
      in step 4.
 
-  4. Ask ordering_agent to:
-     (a) financial_health_check({as_of_date}) to confirm the company can afford
-         any restocks and that the sale won't overdraw cash. Read the actual
-         "cash_balance" number from the returned JSON and use it for your INTERNAL
-         affordability decision only (do not repeat it to the customer). The company
-         can afford the order only if cash_balance minus any restock cost stays at or
-         above zero. DO NOT allow the LLM to paraphrase.
+  4. Affordability + recording:
+     (a) For the affordability decision, get the cash balance as a RELIABLE number by
+         calling the preloaded helper directly in your code:
+             cash_balance = get_cash_balance("{as_of_date}")   # returns a float
+         Do NOT ask the ordering agent for it and do NOT parse any text/JSON for it.
+         Use cash_balance for your INTERNAL decision only (never repeat it to the
+         customer). The company can afford the order only if cash_balance minus any
+         restock cost stays at or above zero.
+     Then ask ordering_agent to:
      (b) If healthy, record_sale, passing the priced line items as JSON
          ([{{"item_name": "...", "quantity": N, "total_price": net_from_step_3}}, ...])
          and as_of_date={as_of_date}. Use the base-unit quantities.
@@ -1604,12 +1664,13 @@ Workflow:
          unavailable" section, and the closing. Even when ALL items are unavailable,
          keep the greeting and intro on their own lines, then a blank line, then the
          unavailable section — never run a section onto the greeting/intro line.
-       - EVERY item included in the Subtotal MUST be shown as its own full line item
-         above the totals — including items that are being restocked. The displayed line
-         items' Gross Amounts must add up to the Subtotal and their Net Amounts to the
-         Grand Total. NEVER include an item in the totals (or mention it only in a restock
-         note) without also showing its full line item; if an item is priced by
-         calculate_quote_total, it gets a visible line item.
+       - The totals must cover EXACTLY the displayed line items — no more, no less. Pass
+         to calculate_quote_total ONLY the items you are actually quoting (each shown as a
+         full line item); do NOT include unavailable items, and do NOT pre-multiply a bulk
+         unit and ALSO pass the unit (that double-counts). The displayed line items' Gross
+         Amounts MUST add up to the Subtotal and their Net Amounts to the Grand Total. If a
+         total looks far larger than the visible line items, you have included something
+         you should not have — re-price using only the quoted items.
        - List each quoted item as its OWN block, separated from the next by a blank
          line, in this EXACT labeled format (use calculate_quote_total's per-line fields
          verbatim):
@@ -1638,6 +1699,10 @@ Workflow:
          the per-line Net Amount). Do NOT recompute, re-add, round, or carry over numbers
          from any prior request. Grand Total must equal Subtotal minus Total Discount
          because those are the exact values the tool returned.
+       - Every line that mentions quantities or a delivery date MUST NAME the specific
+         item — NEVER write "1000 units" / "400 units will arrive" without saying which
+         item. The response must still contain the standard greeting, the line items, and
+         the totals — never replace them with a bare list of "N units" status lines.
        - ALWAYS include a single ORDER-LEVEL delivery line after the totals whenever at
          least one item is being fulfilled (quoted) — even if every item is in stock
          (e.g. request 10 should still show a delivery date). Use this EXACT format:
@@ -1691,7 +1756,7 @@ Workflow:
              Unfortunately, the following item(s) are currently unavailable:
              - [item name]
              - [item name]
-             Please place your order at a later time.
+             Please place your order for these item(s) at a later time.
          Replace [item name] with the customer's ACTUAL requested item name. NEVER add a
          reason, alternative, date, or any stock wording to a bullet ("out of stock",
          "insufficient", "stock issues", "not in catalog", etc.) — the bullet is ONLY the
