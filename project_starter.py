@@ -1062,14 +1062,17 @@ _SUBORD_START_RE = re.compile(
 #   "This item has been successfully recorded in your order."
 #   "We expect additional stock to arrive by April 11, 2025."
 _INTERNAL_STATUS_RE = re.compile(
-    r"only\s+have\s+\d|we\s+have\s+\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)|"
-    r"\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)\s+(?:available|in\s+stock)|"
+    r"only\s+have\s+\d|"
+    r"we\s+have\s+\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)|"
+    r"\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)\s+(?:are\s+|is\s+)?(?:available|in\s+stock)|"
     r"need(?:s|ed)?\s+to\s+restock\s+to\s+cover|"
     r"(?:successfully\s+)?recorded\s+in\s+your\s+order|"
     r"could\s+not\s+be\s+fulfilled|additional\s+stock\s+to\s+arrive|"
     r"successfully\s+processed|processed\s+\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)|"
     r"insufficient\s+stock|stock\s+levels?|you\s+will\s+be\s+notified|notified\s+once\s+we|"
-    r"in\s+the\s+process\s+of\s+restocking\s+(?:this\s+item|it)\b",
+    r"in\s+the\s+process\s+of\s+restocking\s+(?:this\s+item|it)\b|"
+    r"stock\s+insufficiency|stock\s+issues?|could\s+not\s+be\s+sold|"
+    r"stock\s+limitations?|an\s+order\s+for\s+\d|on\s+the\s+way|confirmed\s+for\s+delivery",
     re.IGNORECASE)
 # Clause boundaries: punctuation followed by space (so "$1,500" / "April 20, 2025" don't split badly).
 _CLAUSE_SPLIT_RE = re.compile(r"(\s*;\s+|\s*:\s+|,\s+|\s+—\s+|\s+-\s+)")
@@ -1202,63 +1205,116 @@ def _strip_markdown(text: str) -> str:
     return text
 
 
-# Completed-restock phrasing — must always be present tense ("is in the process of being
-# restocked"), never "has been restocked" (we can't promise a restock already finished).
-# Active form, e.g. "we (have) restocked your A4 paper" — capture the item and reorder.
-_RESTOCK_ACTIVE_RE = re.compile(
-    r"\bwe\s+(?:have\s+|already\s+)?re-?stocked\s+((?:your|the)\s+[\w().\- ]+?)"
-    r"(?=[.,;:]|\s+(?:and|by|so|which|that|to)\b|$)",
-    re.IGNORECASE)
-# Passive form, e.g. "your A4 paper has been restocked" / "was restocked".
-_RESTOCK_DONE_RE = re.compile(
-    r"\b(?:has|have|had)\s+been\s+re-?stocked\b|"
-    r"\b(?:was|were|is|are)\s+re-?stocked\b",
-    re.IGNORECASE)
+# Customers never hear about restocking — only the expected delivery date. Convert any
+# restock phrasing the model emits into a plain delivery-date note, then remove leftover
+# restock words. "your X is in the process of being restocked and your order is expected
+# to be delivered by [date]" -> "your X is expected to be delivered by [date]".
+_RESTOCK_DELIVERY_RE = re.compile(
+    r"(your\s+.+?\s+(?:is|are))\s+in the process of being restocked\s*,?\s+and\s+"
+    r"your order\s+is\s+(expected to be delivered)", re.IGNORECASE)
+_RESTOCK_DONE_DELIVERY_RE = re.compile(
+    r"(your\s+.+?)\s+(?:has been|have been|was|were)\s+re-?stocked\s*,?\s+and\s+"
+    r"(?:will be|is|are)?\s*(?:expected to be\s+)?delivered", re.IGNORECASE)
+# Any standalone restock mention left over (no delivery clause).
+_RESTOCK_WORD_RE = re.compile(
+    r"\s*(?:is|are)\s+in the process of being restocked\b|"
+    r"\bbeing\s+re-?stocked\b|\bre-?stock(?:ing|ed)?\b", re.IGNORECASE)
 
 
-def _normalize_restock_tense(text: str) -> str:
-    """Rewrite completed-restock phrasing to the in-process form, so the customer is
-    never told an item has already been restocked (e.g. "your A4 paper has been
-    restocked" -> "your A4 paper is in the process of being restocked")."""
-    text = _RESTOCK_ACTIVE_RE.sub(r"\1 is in the process of being restocked", text)
-    text = _RESTOCK_DONE_RE.sub("is in the process of being restocked", text)
+def _strip_restock_wording(text: str) -> str:
+    """Customers never hear about restocking — only the delivery date. Convert
+    restock+delivery phrasing into a plain delivery note and drop leftover restock words."""
+    text = _RESTOCK_DELIVERY_RE.sub(r"\1 \2", text)
+    text = _RESTOCK_DONE_DELIVERY_RE.sub(r"\1 is expected to be delivered", text)
+    text = _RESTOCK_WORD_RE.sub("", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
     return text
 
 
-# Items named in a restock-delivery note (handles a merged "X and Y" note too).
-_RESTOCK_ITEMS_RE = re.compile(
-    r"your\s+(.+?)\s+(?:is|are)\s+in the process of being restocked", re.IGNORECASE)
-_UNAVAIL_HEADER = "Unfortunately, some requested items are currently unavailable:"
+# Items named in a delivery note (handles a merged "X and Y" note too).
+_DELIVERY_ITEMS_RE = re.compile(
+    r"your\s+(.+?)\s+(?:is|are)\s+expected to be delivered", re.IGNORECASE)
+_UNAVAIL_HEADER = "Unfortunately, the following item(s) are currently unavailable:"
+_UNAVAIL_FOOTER = "Please place your order at a later time."
+# A line that opens the unavailable section (tolerant of model wording variants, incl.
+# "...the following items were :" / "unable to fulfill the following items:").
+_UNAVAIL_HEADER_RE = re.compile(
+    r"currently unavailable\b.*:\s*$|the following items?\b.*:\s*$", re.IGNORECASE)
+# Bullet text that is internal reasoning / not a real item name -> drop it.
+_BAD_BULLET_RE = re.compile(
+    r"could not be sold|we are ensuring|order contained|stock issue|due to stock|"
+    r"those items|some items|we are|we will|^none$|^n/?a$|"
+    r"an order for|on the way|stock limitation|confirmed for delivery", re.IGNORECASE)
 
 
-def _dedupe_restocked_from_unavailable(text: str) -> str:
-    """An item that is being restocked (it has a delivery date) must NOT also appear in
-    the 'currently unavailable' section. Remove any unavailable bullet naming an item
-    that is in a restock note, and drop the section header if no bullets remain."""
-    restocked = set()
-    for m in _RESTOCK_ITEMS_RE.finditer(text):
-        for part in re.split(r",|\band\b", m.group(1)):
-            name = part.strip().strip(".").lower()
-            if name:
-                restocked.add(name)
-    if not restocked:
-        return text
-    # Drop unavailable bullets that name a restocked item.
-    kept = []
-    for line in text.splitlines():
-        m = re.match(r"\s*-\s*(.+?):\s*out of stock", line, re.IGNORECASE)
-        if m and m.group(1).strip().lower() in restocked:
-            continue
-        kept.append(line)
-    # Drop the unavailable header if it now has no bullets under it.
-    out, lines = [], kept
+def _drop_orphan_unavailable_header(text: str) -> str:
+    """Remove an unavailable-section header (and a trailing footer) if no bullets remain."""
+    lines = text.splitlines()
+    out = []
     for i, line in enumerate(lines):
-        if line.strip().lower() == _UNAVAIL_HEADER.lower():
+        if _UNAVAIL_HEADER_RE.search(line.strip()):
             following = [l for l in lines[i + 1:] if l.strip()]
             if not (following and following[0].lstrip().startswith("-")):
                 continue  # orphaned header — skip it
         out.append(line)
     return "\n".join(out)
+
+
+def _item_names(captured: str) -> list:
+    """Split a captured 'X and Y, Z' item phrase into individual lowercased names."""
+    return [p.strip().strip(".").lower() for p in re.split(r",|\band\b", captured) if p.strip()]
+
+
+def _dedupe_delivered_from_unavailable(text: str) -> str:
+    """An item with a delivery date must NOT also appear in the 'currently unavailable'
+    section. Remove any unavailable bullet naming such an item; drop an orphaned header."""
+    delivered = set()
+    for m in _DELIVERY_ITEMS_RE.finditer(text):
+        delivered.update(_item_names(m.group(1)))
+    if not delivered:
+        return text
+    kept = []
+    for line in text.splitlines():
+        m = re.match(r"\s*-\s*(.+?)(?::|$)", line)
+        if m and m.group(1).strip().lower() in delivered:
+            continue
+        kept.append(line)
+    return _drop_orphan_unavailable_header("\n".join(kept))
+
+
+def _dedupe_quoted_from_unavailable(text: str) -> str:
+    """An item that is quoted (a line item included in the totals) must NOT also appear in
+    the 'currently unavailable' section. Remove any unavailable bullet naming a quoted
+    item; drop an orphaned header."""
+    quoted = {m.group(1).strip().lower() for m in _QUOTE_ITEM_RE.finditer(text)}
+    if not quoted:
+        return text
+    kept = []
+    for line in text.splitlines():
+        m = re.match(r"\s*-\s*(.+?)(?::|$)", line)
+        if m and m.group(1).strip().lower() in quoted:
+            continue
+        kept.append(line)
+    return _drop_orphan_unavailable_header("\n".join(kept))
+
+
+def _normalize_unavailable_bullets(text: str) -> str:
+    """Unavailable bullets must be just the item NAME — strip any ": out of stock (...)"
+    suffix and drop bullets that are internal reasoning rather than an item name."""
+    out = []
+    for line in text.splitlines():
+        if _UNAVAIL_HEADER_RE.search(line.strip()):
+            out.append(_UNAVAIL_HEADER)  # canonicalize header (strip any negative reason)
+            continue
+        m = re.match(r"(\s*)-\s*(.+)$", line)
+        if m:
+            name = m.group(2).split(":")[0].strip()
+            if not name or _BAD_BULLET_RE.search(name):
+                continue  # drop ambiguous / internal bullet
+            out.append(f"{m.group(1)}- {name}")
+            continue
+        out.append(line)
+    return _drop_orphan_unavailable_header("\n".join(out))
 
 
 # A concrete delivery date: a month name + day, or an ISO date.
@@ -1267,37 +1323,56 @@ _CONCRETE_DATE_RE = re.compile(
     r"November|December)\s+\d{1,2}\b|\b\d{4}-\d{2}-\d{2}\b", re.IGNORECASE)
 
 
-def _reroute_dateless_restock(text: str) -> str:
-    """A restock note is only valid with a SPECIFIC delivery date. Remove any restock
-    note that lacks a concrete date (e.g. "expected to be delivered shortly") and move
-    those items into the 'currently unavailable' section instead."""
+def _reroute_dateless_delivery(text: str) -> str:
+    """A delivery note is only valid with a SPECIFIC date. Remove any delivery note that
+    lacks a concrete date (e.g. "expected to be delivered shortly") and move those items
+    into the 'currently unavailable' section instead."""
     moved, kept = [], []
     for line in text.splitlines():
-        if "in the process of being restocked" in line.lower() and not _CONCRETE_DATE_RE.search(line):
-            m = _RESTOCK_ITEMS_RE.search(line)
-            if m:
-                for part in re.split(r",|\band\b", m.group(1)):
-                    nm = part.strip().strip(".")
-                    if nm:
-                        moved.append(nm)
-                continue  # drop the vague (dateless) restock note
+        if "expected to be delivered" in line.lower() and not _CONCRETE_DATE_RE.search(line):
+            m = _DELIVERY_ITEMS_RE.search(line)
+            if m and m.group(1).strip().lower() != "order":  # leave the order-level line alone
+                moved.extend(p.strip().strip(".") for p in re.split(r",|\band\b", m.group(1)) if p.strip())
+                continue  # drop the vague (dateless) per-item delivery note
         kept.append(line)
     text = "\n".join(kept)
     if not moved:
         return text
-    bullets = [f"- {nm}: out of stock (currently not available)" for nm in moved]
-    if _UNAVAIL_HEADER.lower() in text.lower():
-        # Append after the existing unavailable bullets (after the last "- " line).
-        lines = text.splitlines()
+    bullets = [f"- {nm}" for nm in moved]
+    lines = text.splitlines()
+    header_idx = next((i for i, l in enumerate(lines) if _UNAVAIL_HEADER_RE.search(l.strip())), None)
+    if header_idx is not None:
         last = max(i for i, l in enumerate(lines) if l.lstrip().startswith("-"))
         lines[last + 1:last + 1] = bullets
         return "\n".join(lines)
-    # No section yet — insert header + bullets before the closing (or at the end).
-    block = "\n".join([_UNAVAIL_HEADER, *bullets])
+    block = "\n".join([_UNAVAIL_HEADER, *bullets, _UNAVAIL_FOOTER])
     m = re.search(r"\n\s*Best Regards,", text)
     if m:
         return text[:m.start()] + "\n\n" + block + text[m.start():]
     return text + "\n\n" + block
+
+
+# A quoted line item, e.g. "Glossy paper: 500 sheets at $0.20 each".
+_QUOTE_ITEM_RE = re.compile(r"^\s*(.+?):\s*[\d,]+\s+\w+\s+at\s+\$", re.MULTILINE)
+
+
+def _ensure_delivery_or_notice(text: str) -> str:
+    """If the order is being fulfilled (has totals) but no delivery date is present at
+    all, tell the customer they will be notified when the item(s) will be delivered."""
+    if "Grand Total" not in text or "expected to be delivered" in text.lower():
+        return text
+    items = [m.group(1).strip() for m in _QUOTE_ITEM_RE.finditer(text)]
+    if not items:
+        return text
+    if len(items) == 1:
+        joined = f"your {items[0]}"
+    else:
+        joined = "your " + ", ".join(items[:-1]) + " and " + items[-1]
+    notice = f"Please note that you will be notified in the future when {joined} will be delivered."
+    m = re.search(r"\n\s*Best Regards,", text)
+    if m:
+        return text[:m.start()] + "\n\n" + notice + text[m.start():]
+    return text + "\n\n" + notice
 
 
 # Section markers that must each begin their own paragraph (a blank line before them).
@@ -1326,26 +1401,28 @@ def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: st
     """
     Validate the orchestrator's final answer before it reaches the customer:
       1. If it leaks internal code/tool invocations, recompose it into clean prose.
-      2. Always strip internal operational-uncertainty / hedging clauses so the
-         message projects confidence (drops "we keep monitoring the inventory",
-         "need to check with our supplier", "depending on our cash flow", etc.),
-         while preserving delivery dates and pricing.
-      3. Always strip Markdown markup (**bold**, headings) so the message is plain text.
-      4. Always normalize completed-restock phrasing to the in-process form.
-      5. A restocked item must not also appear in the "currently unavailable" section.
-      6. Always normalize paragraph spacing so sections (greeting, quote, totals,
-         unavailable list, closing) stay visually separated.
+      2. Strip internal operational-uncertainty / hedging / stock-disclosure clauses.
+      3. Never mention restocking — convert restock phrasing to a delivery-date note.
+      4. Strip Markdown markup (**bold**, headings) so the message is plain text.
+      5. A dateless delivery note routes its item(s) to the "currently unavailable"
+         section; an item with a delivery date is not also listed as unavailable;
+         unavailable bullets are item-name-only (no stock wording / ambiguous text).
+      6. Normalize paragraph spacing so sections stay visually separated.
     """
     text = raw_text.strip()
     if _contains_internal_code(text):
         print("WARN (_finalize_customer_response): internal code detected in final answer; recomposing.")
         text = _recompose_customer_response(text, request_text, as_of_date)
+    text = _strip_restock_wording(text)
     scrubbed = _scrub_operational_uncertainty(text)
     if scrubbed != text:
         print("WARN (_finalize_customer_response): removed internal operational/uncertainty language.")
-    cleaned = _normalize_restock_tense(_strip_markdown(scrubbed))
-    cleaned = _reroute_dateless_restock(cleaned)
-    cleaned = _dedupe_restocked_from_unavailable(cleaned)
+    cleaned = _strip_markdown(scrubbed)
+    cleaned = _reroute_dateless_delivery(cleaned)
+    cleaned = _dedupe_delivered_from_unavailable(cleaned)
+    cleaned = _dedupe_quoted_from_unavailable(cleaned)
+    cleaned = _normalize_unavailable_bullets(cleaned)
+    cleaned = _ensure_delivery_or_notice(cleaned)
     return _normalize_paragraph_spacing(cleaned).strip()
 
 # Domain lexicon of discriminating item keywords (catalog attributes / product nouns)
@@ -1527,6 +1604,12 @@ Workflow:
          unavailable" section, and the closing. Even when ALL items are unavailable,
          keep the greeting and intro on their own lines, then a blank line, then the
          unavailable section — never run a section onto the greeting/intro line.
+       - EVERY item included in the Subtotal MUST be shown as its own full line item
+         above the totals — including items that are being restocked. The displayed line
+         items' Gross Amounts must add up to the Subtotal and their Net Amounts to the
+         Grand Total. NEVER include an item in the totals (or mention it only in a restock
+         note) without also showing its full line item; if an item is priced by
+         calculate_quote_total, it gets a visible line item.
        - List each quoted item as its OWN block, separated from the next by a blank
          line, in this EXACT labeled format (use calculate_quote_total's per-line fields
          verbatim):
@@ -1555,72 +1638,71 @@ Workflow:
          the per-line Net Amount). Do NOT recompute, re-add, round, or carry over numbers
          from any prior request. Grand Total must equal Subtotal minus Total Discount
          because those are the exact values the tool returned.
-       - Two different out-of-stock situations — route each to the correct path:
-         (i) Out of stock but BEING restocked and will arrive (it has a delivery date):
-             treat it as a QUOTED item — it MUST appear as a full line item with
-             quantity, unit price, Gross Amount, Discount, and Net Amount (exactly like
-             any other quoted item). After the totals, add a restock note naming the
-             SPECIFIC item(s) (never "some items"):
-               - If exactly ONE item is being restocked:
-                   Please note that your [Item name] is in the process of being restocked
-                   and your order is expected to be delivered by [expected delivery date].
-               - If MORE THAN ONE item is being restocked, MERGE them into a SINGLE note
-                 — do NOT repeat "Please note ..." per item, e.g.:
-                   Please note that your [Item A] and [Item B] are in the process of being
-                   restocked and your order is expected to be delivered by [date].
-                 (If their delivery dates differ, use the FURTHEST-OUT/latest date as the
-                  single delivery date for the whole order — the order is not complete
-                  until the last item arrives.)
-             Always use the PRESENT/ongoing tense "is in the process of being restocked";
-             NEVER say an item "has been restocked" / "was restocked" / "we restocked it".
-             Do NOT say a being-restocked item is "out of stock" — the restock note
-             already conveys it — and do NOT also list it in the "currently unavailable"
-             section (an item is in ONE place only). Share ONLY the expected delivery
-             date; never reveal internal ordering/replacement logistics (how many units
-             were ordered, that a supplier order was placed, etc.).
-         (ii) Out of stock and NOT being restocked / cannot be fulfilled, INCLUDING an
-             item whose stock is too low to cover the requested quantity, OR a restock
-             with NO SPECIFIC delivery date: do NOT use the restock line — list it in the
-             "currently unavailable" section below (with a recommended alternative).
-             Path (i) requires a SPECIFIC calendar delivery date. If the date is vague or
-             unknown (e.g. "shortly", "soon", "in a few days", or no date), the item is
-             path (ii) — never write a restock note like "expected to be delivered shortly".
+       - ALWAYS include a single ORDER-LEVEL delivery line after the totals whenever at
+         least one item is being fulfilled (quoted) — even if every item is in stock
+         (e.g. request 10 should still show a delivery date). Use this EXACT format:
+             Please note that your order is expected to be delivered by [date].
+         [date] is for the WHOLE order = the FURTHEST-OUT expected delivery across ALL
+         quoted items (in-stock items plus any that arrive later). Use ONE date for the
+         whole order; do NOT write separate per-item delivery notes. Obtain delivery ETAs
+         from ordering_agent (check_supplier_eta) and take the LATEST. Mention ONLY the
+         date — never restocking, stock, or internal logistics. If a delivery date truly
+         cannot be determined, instead write: "Please note that you will be notified in the
+         future when your [item names] will be delivered."
+       - Two situations for an item that is not immediately on hand:
+         (i) It WILL ARRIVE on a SPECIFIC calendar date: treat it as a normal QUOTED item
+             (full line item, quantity/unit price/Gross/Discount/Net). Its later arrival is
+             reflected in the single ORDER-LEVEL delivery date above (the furthest-out
+             date) — do NOT add a separate per-item delivery note, and never mention
+             restocking, stock, or internal logistics.
+         (ii) It has NO specific delivery date, or cannot be fulfilled (stock too low to
+             cover the full requested quantity, or not in the catalog): do NOT quote it and
+             do NOT include it in the order delivery date — list it in the "currently
+             unavailable" section below.
          NEVER write a free-form stock/fulfillment sentence between or beside the quoted
-         items (no "we only have N sheets", "could not be fulfilled", "need to restock
-         to cover N units", "recorded in your order", "additional stock to arrive").
-         NEVER disclose internal stock counts, quantities, or stock-level reasons (no
-         "insufficient stock", "stock levels", "you will be notified once we have it").
-         Every out-of-stock item must appear ONLY as a restock-delivery line (path i, with
-         a SPECIFIC date) or in the "currently unavailable" section above the closing
-         (path ii) — nowhere else. If the FULL requested quantity of an item cannot be
-         fulfilled, it is path (ii) (out of stock / unavailable), never a quoted line.
-       - ALL-OR-NOTHING fulfillment: quote and record the FULL requested (base-unit)
-         quantity for each item — NEVER a reduced or partial quantity. If available stock
-         (after any restock) cannot cover the full quantity, do NOT record a partial sale;
-         route the item to path (i) if it will be restocked and delivered, otherwise to
-         path (ii). Never tell the customer a smaller quantity was processed (e.g. do not
-         quote 300 units and then "successfully process" only 100).
+         items, and NEVER disclose internal stock counts, quantities, or any negative
+         stock wording ("out of stock", "insufficient stock", "stock levels", "stock
+         issues", "stock insufficiency", "could not be sold", "you will be notified").
+         Every delayed/unavailable item appears ONLY as a delivery note (path i, specific
+         date) or in the "currently unavailable" section (path ii) — nowhere else. If the
+         FULL requested quantity of an item cannot be fulfilled, it is path (ii).
+       - PARTIAL FULFILLMENT: if only part of a requested quantity is available now and
+         the remainder will arrive on a specific date, you MAY fulfill it partially. State
+         it ONLY in this form, naming the quantity FULFILLED (never the shortfall):
+             Please note that only [X] units of [Item] were fulfilled; the remaining
+             portion of your order will be fulfilled by [date].
+         where [X] is the quantity fulfilled now and [date] is when the remainder arrives.
+         NEVER reveal how many units are short/remaining/unavailable, and NEVER use stock
+         or ordering wording ("due to stock limitations", "an order for N units is on the
+         way", "confirmed for delivery", etc.). The customer learns ONLY what was fulfilled
+         and the delivery date for the remainder. If the remainder has NO date, do not
+         partially fulfill — list the item in the "currently unavailable" section instead.
+         Otherwise (full quantity available now), fulfill the FULL requested quantity or
+         none — never silently record a reduced quantity without the note above.
        - Professional, concise tone. If unfulfilled, explain why (e.g., item not
          in catalog, insufficient stock that could not be restocked, or affordability).
        - Account for EVERY item in the original request. Each requested item must be
          either (a) quoted, or (b) acknowledged as unavailable. Do NOT silently omit any
          requested item. Do NOT hallucinate for this.
-       - If any requested item cannot be fulfilled — not in the catalog, OR out of stock
-         and NOT being restocked (no delivery date) — list them together AFTER the quoted
-         items under this header, ONE bullet per item, each in EXACTLY one of these two
-         forms (every bullet must start with "- [item]: out of stock "):
-             Unfortunately, some requested items are currently unavailable:
-             - [item]: out of stock (we recommend using [alternative])
-             - [item]: out of stock (currently not available)
-         Use the first form when a reasonable catalog alternative exists (put the real
-         catalog item in place of [alternative]); use the second form, verbatim ending
-         in "(currently not available)", when there is no alternative. Replace [item]
-         with the customer's ACTUAL requested item name (the brackets are placeholders).
-         Always use the literal prefix "out of stock" — do not substitute other wording
-         like "not in our catalog". Items that ARE being restocked with a delivery date
-         do NOT go here; they are quoted with the restock delivery line above. When you
-         quote a recommended alternative elsewhere in the quote, label it
-         "(alternative for [original item])" so the customer can connect them.
+       - If any requested item cannot be fulfilled (no specific delivery date, stock too
+         low to cover the full quantity, or not in the catalog), list them together AFTER
+         the quoted items in this EXACT format — a header, one bullet naming EACH item (the
+         item NAME ONLY), then the closing line:
+             Unfortunately, the following item(s) are currently unavailable:
+             - [item name]
+             - [item name]
+             Please place your order at a later time.
+         Replace [item name] with the customer's ACTUAL requested item name. NEVER add a
+         reason, alternative, date, or any stock wording to a bullet ("out of stock",
+         "insufficient", "stock issues", "not in catalog", etc.) — the bullet is ONLY the
+         item's name. NEVER put non-item text (sentences, explanations, internal reasoning
+         like "order contained some items that could not be sold") in a bullet; each bullet
+         is exactly one requested item name. An item that is QUOTED (appears as a line
+         item / is included in the totals) must NEVER also appear here — an item is either
+         quoted OR unavailable, never both. Items with a specific delivery date do NOT go
+         here (they are covered by the order delivery date above). If NO items are
+         unavailable, OMIT this whole section — do NOT write the header with "None", "N/A",
+         or an empty bullet.
      The affordability decision (whether to record the sale) is INTERNAL and must be
      based on the actual cash_balance figure from step 4 — never on an invented or
      paraphrased financial state, and never claim the balance is negative/zero unless
