@@ -1557,17 +1557,46 @@ def validate_response_completeness(request_text: str, response_text: str) -> lis
     return _llm_confirm_completeness(request_text, response_text)
 
 
+def _clean_item_name(name: str) -> str:
+    """Turn a raw LLM missing-item phrase into a presentable item name: drop a leading
+    quantity / "of" / "%", and any unit words."""
+    s = re.sub(r"^\s*(?:[\d,]+|%)\s*", "", str(name)).strip()
+    s = re.sub(r"^(?:sheets?|reams?|units?|rolls?|packs?|packets?|boxes?|of)\s+", "", s, flags=re.I)
+    s = re.sub(r"\b(?:sheets?|reams?|units?|rolls?|packs?|packets?|boxes?)\b", "", s, flags=re.I)
+    return re.sub(r"\s+", " ", s).strip().strip(".")
+
+
+def _canon_item(name: str) -> str:
+    """Canonical key for dedupe: lowercase, strip color/size/quality adjectives and the
+    generic word 'paper', so 'of glossy A4 paper' and 'Glossy paper' collapse to the same
+    key but distinct items (glossy vs matte) stay different."""
+    s = _clean_item_name(name).lower()
+    s = re.sub(r"\b(?:a4|a3|a5|letter|legal|white|black|colou?red|colou?rful|bright|"
+               r"high[- ]?quality|premium|standard|plain|assorted|various|sturdy|heavy|"
+               r"heavyweight|light|recycled|decorative|adhesive)\b", "", s)
+    s = re.sub(r"\bpaper\b", "", s)
+    return re.sub(r"[^a-z0-9 ]", "", s).strip()
+
+
 def _ensure_unavailable_section(text: str, missing_names: list) -> str:
     """Append genuinely-missing items to the 'currently unavailable' section so coverage
-    is guaranteed even if the model dropped them (creates the section if absent). Skips
-    any name already present in the response, so it can't duplicate or contradict."""
-    low = text.lower()
+    is guaranteed even if the model dropped them (creates the section if absent). Dedupes
+    canonically against quoted items, existing bullets, and each other, so it cannot
+    create duplicate or garbled bullets."""
+    present = set()
+    for m in _QUOTE_ITEM_RE.finditer(text):
+        present.add(_canon_item(m.group(1)))
+    for line in text.splitlines():
+        bm = re.match(r"\s*-\s*(.+)$", line)
+        if bm:
+            present.add(_canon_item(bm.group(1)))
     names = []
     for n in missing_names:
-        clean = re.sub(r"^[\d,]+\s*", "", str(n)).strip().strip(".")  # drop leading qty
-        clean = re.sub(r"\b(sheets?|reams?|units?|rolls?|packs?|packets?|boxes?)\b", "", clean, flags=re.I).strip()
-        if clean and clean.lower() not in low and clean not in names:
+        clean = _clean_item_name(n)
+        key = _canon_item(n)
+        if clean and key and key not in present:
             names.append(clean)
+            present.add(key)
     if not names:
         return text
     print(f"WARN (_finalize_customer_response): appending unaddressed item(s) to "
