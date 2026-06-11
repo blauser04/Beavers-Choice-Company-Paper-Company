@@ -601,7 +601,7 @@ from smolagents import ToolCallingAgent, CodeAgent, OpenAIServerModel, tool
 _api_key = os.getenv("UDACITY_OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
 model = OpenAIServerModel(
     model_id="gpt-4o-mini",
-    api_base=os.getenv("OPENAI_BASE_URL", "https://openai.vocareum.com/v1"),
+    api_base=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
     api_key=_api_key,
 )
 
@@ -924,7 +924,7 @@ def _coerce_extra_to_text(value) -> str:
             return str(value)
     return str(value)
 
-
+# Tool calling agent
 class RobustToolCallingAgent(ToolCallingAgent):
     """ToolCallingAgent whose call interface tolerates the orchestrator passing
     structured data positionally (e.g. quoting_agent("...", item_list)) or via an
@@ -943,7 +943,7 @@ class RobustToolCallingAgent(ToolCallingAgent):
         return super().__call__(merged_task, **kwargs)
 
 
-# Lower step caps keep API spend in check; these tasks don't need long traces.
+# Lower step caps keep API spend in check; these tasks don't need long traces. #Increased to 15 because steps were getting truncated
 inventory_agent = RobustToolCallingAgent(
     tools=[check_item_stock, get_inventory_snapshot, restock_item],
     model=model,
@@ -956,6 +956,7 @@ inventory_agent = RobustToolCallingAgent(
     max_steps=15,
 )
 
+# Quoting Agent.
 # Ensure no data is being leaked into the next quote request
 quoting_agent = RobustToolCallingAgent(
     tools=[lookup_quote_history, get_paper_catalog, calculate_quote_total],
@@ -970,7 +971,7 @@ quoting_agent = RobustToolCallingAgent(
     ),
     max_steps=15,
 )
-
+# Ordering agent
 ordering_agent = RobustToolCallingAgent(
     tools=[record_sale, check_supplier_eta, check_cash_balance_tool, financial_health_check],
     model=model,
@@ -1082,6 +1083,7 @@ def _is_operational_hedge(clause: str) -> bool:
         return True
     return bool(_OPS_CONDITIONAL_RE.search(clause) and _OPS_NOUN_RE.search(clause))
 
+# Internal code check for text
 def _contains_internal_code(text: str) -> bool:
     """Return True if `text` exposes internal implementation details to the customer."""
     if "<code" in text.lower() or "```" in text:
@@ -1092,7 +1094,7 @@ def _contains_internal_code(text: str) -> bool:
         return True
     return False
 
-
+# Remove internal code from text
 def _strip_internal_code(text: str) -> str:
     """Remove leaked <code> blocks, fenced code, inline backticks, bare agent/tool
     invocations, and pseudo-code lines from a response."""
@@ -1109,7 +1111,7 @@ def _strip_internal_code(text: str) -> str:
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
-
+# Remove hege clauses that create ambiguous text
 def _strip_hedge_clauses(sentence: str) -> str:
     """Remove only the offending clause(s) from a sentence, keeping the rest (so a
     delivery date inside a hedged sentence survives). Returns "" if nothing useful
@@ -1130,7 +1132,7 @@ def _strip_hedge_clauses(sentence: str) -> str:
         result += "."
     return result[0].upper() + result[1:]
 
-
+# Ensure the message projects confidence responses
 def _scrub_operational_uncertainty(text: str) -> str:
     """Strip internal operational-uncertainty / hedging clauses so the message projects
     confidence. Plain delivery facts (e.g. "delivered by <date>") and pricing are
@@ -1153,7 +1155,7 @@ def _scrub_operational_uncertainty(text: str) -> str:
     out = re.sub(r"\n{3,}", "\n\n", out)
     return out.strip()
 
-
+# Fail stop to prevent code from showing in the message
 def _recompose_customer_response(raw_text: str, request_text: str, as_of_date: str) -> str:
     """
     Last-resort recomposition: ask the model to turn a leaked/internal draft into a
@@ -1195,7 +1197,7 @@ def _recompose_customer_response(raw_text: str, request_text: str, as_of_date: s
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__", re.DOTALL)
 _MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+", re.MULTILINE)
 
-
+# Remove markdown
 def _strip_markdown(text: str) -> str:
     """Remove Markdown emphasis/heading markup so the customer message reads as plain
     text (e.g. "**A4 paper**" -> "A4 paper", "**Subtotal:**" -> "Subtotal:")."""
@@ -1246,7 +1248,7 @@ _BAD_BULLET_RE = re.compile(
     r"those items|some items|we are|we will|^none$|^n/?a$|"
     r"an order for|on the way|stock limitation|confirmed for delivery", re.IGNORECASE)
 
-
+# Removing orphaned headers that were causing wierd formatting
 def _drop_orphan_unavailable_header(text: str) -> str:
     """Remove an unavailable-section header (and a trailing footer) if no bullets remain."""
     lines = text.splitlines()
@@ -1259,12 +1261,12 @@ def _drop_orphan_unavailable_header(text: str) -> str:
         out.append(line)
     return "\n".join(out)
 
-
+# Item split to fix formatting around item name formatting
 def _item_names(captured: str) -> list:
     """Split a captured 'X and Y, Z' item phrase into individual lowercased names."""
     return [p.strip().strip(".").lower() for p in re.split(r",|\band\b", captured) if p.strip()]
 
-
+# Prevent items with delivery date from showing as unavailable
 def _dedupe_delivered_from_unavailable(text: str) -> str:
     """An item with a delivery date must NOT also appear in the 'currently unavailable'
     section. Remove any unavailable bullet naming such an item; drop an orphaned header."""
@@ -1281,7 +1283,7 @@ def _dedupe_delivered_from_unavailable(text: str) -> str:
         kept.append(line)
     return _drop_orphan_unavailable_header("\n".join(kept))
 
-
+# Prevent items with delivery date from showing as unavailable
 def _dedupe_quoted_from_unavailable(text: str) -> str:
     """An item that is quoted (a line item included in the totals) must NOT also appear in
     the 'currently unavailable' section. Remove any unavailable bullet naming a quoted
@@ -1297,7 +1299,7 @@ def _dedupe_quoted_from_unavailable(text: str) -> str:
         kept.append(line)
     return _drop_orphan_unavailable_header("\n".join(kept))
 
-
+# Format items that are unavailable
 def _normalize_unavailable_bullets(text: str) -> str:
     """Unavailable bullets must be just the item NAME — strip any ": out of stock (...)"
     suffix and drop bullets that are internal reasoning rather than an item name."""
@@ -1322,7 +1324,7 @@ _CONCRETE_DATE_RE = re.compile(
     r"\b(?:January|February|March|April|May|June|July|August|September|October|"
     r"November|December)\s+\d{1,2}\b|\b\d{4}-\d{2}-\d{2}\b", re.IGNORECASE)
 
-
+# Reroute orders without a delivery date to unavailable to prevent ambiguous responses
 def _reroute_dateless_delivery(text: str) -> str:
     """A delivery note is only valid with a SPECIFIC date. Remove any delivery note that
     lacks a concrete date (e.g. "expected to be delivered shortly") and move those items
@@ -1355,7 +1357,7 @@ def _reroute_dateless_delivery(text: str) -> str:
 # A quoted line item, e.g. "Glossy paper: 500 sheets at $0.20 each".
 _QUOTE_ITEM_RE = re.compile(r"^\s*(.+?):\s*[\d,]+\s+\w+\s+at\s+\$", re.MULTILINE)
 
-
+# Cleaning up ambiguous message responses
 def _ensure_delivery_or_notice(text: str) -> str:
     """If the order is being fulfilled (has totals) but no delivery date is present at
     all, tell the customer they will be notified when the item(s) will be delivered."""
@@ -1387,7 +1389,7 @@ _DECLINE_RE = re.compile(
     r"(?:Please (?:place your order|resubmit)[^.!?]*\.\s*)?",
     re.IGNORECASE)
 
-
+# Prevent issue where ambiguous calculations happen when an order can only be partially filled.
 def _drop_whole_order_decline_when_quoted(text: str) -> str:
     """The whole-order decline ("we are unable to fulfill this order at this time") is only
     valid when NOTHING is quoted. If the order has a quote (totals present), the order is
@@ -1396,7 +1398,7 @@ def _drop_whole_order_decline_when_quoted(text: str) -> str:
         return text  # genuine whole-order decline (no quote) — keep it
     return _DECLINE_RE.sub("", text)
 
-
+# Ensure Subtotal calculates to what is displayed to the customer
 def _recompute_totals_from_lines(text: str) -> str:
     """The Subtotal / Total Discount / Grand Total must equal the sum of the DISPLAYED
     line items. The orchestrator sometimes prices items it doesn't quote (unavailable
@@ -1425,7 +1427,7 @@ _SECTION_MARKERS = (
     "Best Regards,",
 )
 
-
+# Section formatting
 def _normalize_paragraph_spacing(text: str) -> str:
     """Ensure each known section marker starts a new paragraph (blank line before it),
     so the greeting, quote, totals, notes, unavailable list, and closing stay visually
@@ -1435,7 +1437,7 @@ def _normalize_paragraph_spacing(text: str) -> str:
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
-
+# Finalize customer response
 def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: str) -> str:
     """
     Validate the orchestrator's final answer before it reaches the customer:
@@ -1491,7 +1493,7 @@ def extract_item_keywords(text: str) -> set:
         if re.search(r"\b" + re.escape(kw) + r"(?:e?s)?\b", t)
     }
 
-
+# Semantic check to resolve ambiguous messages from LLM based on test results
 def _llm_confirm_completeness(request_text: str, response_text: str) -> bool:
     """Semantic confirmation: ask the model which requested items the response fails to
     address. Understands synonyms and catalog remapping (e.g. "printer paper" addressed
@@ -1530,7 +1532,7 @@ def _llm_confirm_completeness(request_text: str, response_text: str) -> bool:
         return False
     return True
 
-
+# Ensure final response is complete
 def validate_response_completeness(request_text: str, response_text: str) -> bool:
     """Hybrid completeness check. First a cheap keyword pass; only if it SUSPECTS a
     missing item do we spend a model call to confirm semantically (which also vetoes
@@ -1854,7 +1856,7 @@ Rules:
     return (
         "Dear Customer,\n\n"
         "Thank you for your order request. We are unable to process your order at this "
-        "time. Please resubmit your order at a later date.\n\n"
+        "time.\n\n Please resubmit your order at a later date.\n\n"
         "Best Regards,\n"
         "Munder Difflin Sales Team"
     )
