@@ -1429,6 +1429,78 @@ def _recompute_totals_from_lines(text: str) -> str:
     return text
 
 
+# A requested "<qty> <bulk-unit?> <measure?> <item phrase>" segment in the request text.
+_REQ_QTY_RE = re.compile(
+    r"(\d[\d,]*)\s+"
+    r"(reams?|cases?|cartons?|boxes?|packs?|packets?|bundles?)?\s*"
+    r"(?:sheets?|rolls?|units?|sets?|pieces?|of\s+)?\s*"
+    r"([a-zA-Z][a-zA-Z0-9\"'./\- ]*?)"
+    r"(?=,|;|\.|\band\b|\n|\s-\s|$|"
+    r"\bwe\s+(?:need|would|require)\b|\bplease\b|\bi\s+(?:need|would|require)\b|"
+    r"\bfor\s+(?:our|the|my)\b|\bdelivered\b|\bneeded\b|\bto\s+ensure\b|\bby\s+(?:april|may|june))",
+    re.IGNORECASE)
+
+# A full quoted line-item block (name line + Gross/Discount/Net), for re-pricing.
+_QUOTE_BLOCK_RE = re.compile(
+    r"^(?P<name>[^\n:]+?):[ \t]*(?P<qty>[\d,]+)[ \t]+(?P<unit>\w+)[ \t]+at[ \t]+"
+    r"\$(?P<price>[\d.]+)[ \t]+each(?P<suffix>[^\n]*)\n"
+    r"[ \t]*Gross Amount:[^\n]*\n"
+    r"[ \t]*Discount:[^\n]*\n"
+    r"[ \t]*Net Amount:[^\n]*",
+    re.IGNORECASE | re.MULTILINE)
+
+
+def _requested_quantities(request_text: str) -> dict:
+    """Map canonical item token -> the BASE-UNIT quantity the customer actually requested."""
+    out = {}
+    for m in _REQ_QTY_RE.finditer(request_text or ""):
+        qty = int(m.group(1).replace(",", ""))
+        unit = (m.group(2) or "").strip().lower()
+        tok = _canon_item(m.group(3))
+        if tok and tok not in out:
+            out[tok] = normalize_units("", qty, unit)  # convert reams/boxes -> base units
+    return out
+
+
+def _pin_quantities(request_text: str, response_text: str) -> str:
+    """Correct any quoted line-item quantity that doesn't match what the customer requested
+    (the model sometimes quotes available stock instead of the requested amount). The line
+    is re-priced from the catalog unit price + bulk-discount tier; _recompute_totals_from_lines
+    (run afterward) re-derives the totals. Only corrects when the line canonically matches a
+    requested item, so it never invents a quantity."""
+    requested = _requested_quantities(request_text)
+    if not requested:
+        return response_text
+    # Count canon tokens across quoted lines; if a token appears on more than one line
+    # (e.g. req 3 maps both "A4 paper" and "printer paper" onto A4), pinning is ambiguous
+    # — skip it rather than create duplicate/wrong lines.
+    token_counts = {}
+    for m in _QUOTE_BLOCK_RE.finditer(response_text):
+        t = _canon_item(m.group("name"))
+        token_counts[t] = token_counts.get(t, 0) + 1
+
+    def fix(m):
+        name, unit, suffix = m.group("name").strip(), m.group("unit"), m.group("suffix") or ""
+        qty, price = int(m.group("qty").replace(",", "")), float(m.group("price"))
+        if token_counts.get(_canon_item(name), 0) > 1:
+            return m.group(0)  # ambiguous (same canon on multiple lines) — don't pin
+        req = requested.get(_canon_item(name))
+        if req is None or req == qty:
+            return m.group(0)
+        gross = round(price * req, 2)
+        rate = _bulk_discount_rate(req)
+        disc = round(gross * rate, 2)
+        net = round(gross - disc, 2)
+        disc_line = (f"Discount: {int(round(rate * 100))}% (${disc:,.2f})" if rate > 0
+                     else "Discount: 0% ($0.00) - No Discount Applied.")
+        print(f"WARN (_finalize_customer_response): corrected {name} quantity {qty} -> {req} "
+              f"to match the customer's request")
+        return (f"{name}: {req:,} {unit} at ${price:.2f} each{suffix}\n"
+                f"Gross Amount: ${gross:,.2f}\n{disc_line}\nNet Amount: ${net:,.2f}")
+
+    return _QUOTE_BLOCK_RE.sub(fix, response_text)
+
+
 # Section markers that must each begin their own paragraph (a blank line before them).
 # The model sometimes runs these onto the greeting/intro line — especially when every
 # item is unavailable — producing "...order request. Unfortunately, ..." with no spacing.
@@ -1478,6 +1550,7 @@ def _finalize_customer_response(raw_text: str, request_text: str, as_of_date: st
     cleaned = _dedupe_quoted_from_unavailable(cleaned)
     cleaned = _normalize_unavailable_bullets(cleaned)
     cleaned = _ensure_delivery_or_notice(cleaned)
+    cleaned = _pin_quantities(request_text, cleaned)   # quoted qty must match the request
     cleaned = _recompute_totals_from_lines(cleaned)
     return _normalize_paragraph_spacing(cleaned).strip()
 
@@ -1576,17 +1649,29 @@ def _clean_item_name(name: str) -> str:
     return re.sub(r"\s+", " ", s).strip().strip(".")
 
 
+_CANON_ADJ_RE = re.compile(
+    r"\b(?:white|black|colou?red|colou?rful|bright|high[- ]?quality|premium|standard|"
+    r"plain|assorted|various|sturdy|heavy|heavyweight|light|recycled|decorative|adhesive|"
+    r"in|of|for|the|with|colou?rs?|colou?r|sizes?|signage|quality)\b", re.IGNORECASE)
+
+
 def _canon_item(name: str) -> str:
-    """Canonical key for dedupe: lowercase, strip color/size/quality adjectives and the
+    """Canonical key for dedupe/matching: lowercase, strip color/quality adjectives and the
     generic word 'paper', so 'of glossy A4 paper' and 'Glossy paper' collapse to the same
-    key but distinct items (glossy vs matte) stay different."""
-    s = _clean_item_name(name).lower()
-    s = re.sub(r"\b(?:a4|a3|a5|letter|legal|white|black|colou?red|colou?rful|bright|"
-               r"high[- ]?quality|premium|standard|plain|assorted|various|sturdy|heavy|"
-               r"heavyweight|light|recycled|decorative|adhesive|in|of|for|the|with|"
-               r"colou?rs?|colou?r|sizes?|signage|quality)\b", "", s)
-    s = re.sub(r"\bpaper\b", "", s)
-    return re.sub(r"[^a-z0-9 ]", "", s).strip()
+    key while distinct items (glossy vs matte) stay different. Falls back to keeping the
+    size token (a4/a3/...) so generic papers never collapse to "" and collide."""
+    base = re.sub(r"[^a-z0-9 ]", " ", _clean_item_name(name).lower())
+    base = re.sub(r"\s+", " ", base).strip()
+    strong = _CANON_ADJ_RE.sub("", base)
+    strong = re.sub(r"\b(?:a4|a3|a5|letter|legal)\b", "", strong)
+    strong = re.sub(r"\bpaper\b", "", strong)
+    strong = re.sub(r"\s+", " ", strong).strip()
+    if strong:
+        return strong
+    # All distinguishing words were adjectives/size (e.g. "A4 white paper", "Colored
+    # paper"): keep the size/color token (minus generic "paper") so "a4" != "colored".
+    fb = re.sub(r"\b(?:paper|sheets?|reams?|units?|rolls?|packs?|packets?|boxes?)\b", "", base)
+    return re.sub(r"\s+", " ", fb).strip() or base
 
 
 def _ensure_unavailable_section(text: str, missing_names: list) -> str:
