@@ -1529,15 +1529,15 @@ def _llm_confirm_completeness(request_text: str, response_text: str) -> bool:
         missing = [str(x) for x in (json.loads(match.group(0)).get("missing", []) if match else [])]
     except Exception as e:
         print(f"WARN (validate_response_completeness): checker failed, assuming complete: {e}")
-        return True
+        return []
     if missing:
         print(f"WARNING (validate_response_completeness): response does not address: {missing}")
-        return False
-    return True
+    return missing
+
 
 # Ensure final response is complete
-def validate_response_completeness(request_text: str, response_text: str) -> bool:
-    """Check that the response addresses every item mentioned in the request.
+def validate_response_completeness(request_text: str, response_text: str) -> list:
+    """Return the list of requested items the response fails to address (empty == complete).
 
     Extract item names from the request and the response via simple keyword matching and
     compare them; any request keyword not found in the response is a suspected gap:
@@ -1546,16 +1546,44 @@ def validate_response_completeness(request_text: str, response_text: str) -> boo
         missing_items  = request_items - response_items
     If nothing is missing, the response is complete. If the keyword pass suspects a gap,
     confirm semantically with the model (which vetoes false positives from catalog
-    remapping / items acknowledged as unavailable / color-size synonyms) before warning.
-    Non-destructive — it logs a warning naming unaddressed items but never alters output."""
+    remapping / items acknowledged as unavailable / color-size synonyms) and return the
+    confirmed missing items."""
     request_items = extract_item_keywords(request_text)
     response_items = extract_item_keywords(response_text)
     missing_items = request_items - response_items
     if not missing_items:
-        return True  # keyword check found every requested item addressed — no model call
-    # Keyword pass suspects these items are missing; confirm semantically to avoid
-    # false positives before logging a warning.
+        return []  # keyword check found every requested item addressed — no model call
+    # Keyword pass suspects a gap; confirm semantically to avoid false positives.
     return _llm_confirm_completeness(request_text, response_text)
+
+
+def _ensure_unavailable_section(text: str, missing_names: list) -> str:
+    """Append genuinely-missing items to the 'currently unavailable' section so coverage
+    is guaranteed even if the model dropped them (creates the section if absent). Skips
+    any name already present in the response, so it can't duplicate or contradict."""
+    low = text.lower()
+    names = []
+    for n in missing_names:
+        clean = re.sub(r"^[\d,]+\s*", "", str(n)).strip().strip(".")  # drop leading qty
+        clean = re.sub(r"\b(sheets?|reams?|units?|rolls?|packs?|packets?|boxes?)\b", "", clean, flags=re.I).strip()
+        if clean and clean.lower() not in low and clean not in names:
+            names.append(clean)
+    if not names:
+        return text
+    print(f"WARN (_finalize_customer_response): appending unaddressed item(s) to "
+          f"unavailable section: {names}")
+    bullets = [f"- {n}" for n in names]
+    lines = text.splitlines()
+    hdr = next((i for i, l in enumerate(lines) if _UNAVAIL_HEADER_RE.search(l.strip())), None)
+    if hdr is not None:
+        last = max(i for i, l in enumerate(lines) if l.lstrip().startswith("-"))
+        lines[last + 1:last + 1] = bullets
+        return "\n".join(lines)
+    block = "\n".join([_UNAVAIL_HEADER, *bullets, _UNAVAIL_FOOTER])
+    m = re.search(r"\n\s*Best Regards,", text)
+    if m:
+        return text[:m.start()] + "\n\n" + block + text[m.start():]
+    return text + "\n\n" + block
 
 
 
@@ -1626,10 +1654,24 @@ Workflow:
      the unit mismatch and ask the customer to confirm the exact quantity and unit.
      Capture EVERY item the customer asks for, even ones not in the catalog above.
      Never silently drop a requested item. Classify each:
-       - quotable: maps to a catalog item (use the EXACT catalog name; pick the
-         closest match if the wording differs, e.g. "printer paper" -> "A4 paper").
-       - unavailable: no reasonable catalog match. Note it plus the closest
-         alternative we DO carry, so it can be acknowledged to the customer.
+       - quotable: maps to a catalog item. Apply these MAPPING RULES (first match wins);
+         IGNORE color/size/quality adjectives (white, colored, colorful, assorted,
+         high-quality, premium, sturdy, heavy, A4, A3, A5, letter) — they do NOT change
+         which catalog item it is:
+           "printer paper" / "printing paper" / "copy paper" / "office paper" /
+             "white paper" / "plain paper"                       -> A4 paper
+           "standard copy/printer paper"                         -> Standard copy paper
+           "cardstock" (any adjective) / "cardboard" / "card stock" -> Cardstock
+           "construction paper" (any color)                      -> Construction paper
+           "poster paper" / "poster board"                       -> Poster paper
+           "glossy ..." -> Glossy paper;  "matte ..." -> Matte paper;
+           "colored/colorful paper" -> Colored paper;  "photo ..." -> Photo paper
+         NEVER substitute an unrelated decorative/specialty item (Glossy, Glitter, Photo,
+         Banner) for a generic office/printing request. If unsure between two, prefer the
+         plain office-paper entry the rules name; do not invent a mapping.
+       - unavailable: no reasonable catalog match (e.g. balloons, tickets, cardboard for
+         signage). It MUST still be acknowledged in the "currently unavailable" section —
+         never dropped.
 
   2. Ask inventory_agent to check current stock for each item as of {as_of_date}.
      Check and restock against the BASE-UNIT quantity (e.g. 500 reams = 250,000 sheets),
@@ -1879,8 +1921,11 @@ Rules:
         try:
             raw = orchestrator.run(prompt)
             final = _finalize_customer_response(str(raw), request_text, as_of_date)
-            # Non-destructive completeness check: warn if any requested item looks unaddressed.
-            validate_response_completeness(request_text, final)
+            # Binding completeness check: if any requested item is unaddressed, append it
+            # to the "currently unavailable" section so no item is ever silently dropped.
+            missing = validate_response_completeness(request_text, final)
+            if missing:
+                final = _normalize_paragraph_spacing(_ensure_unavailable_section(final, missing))
             return final
         except Exception as e:
             last_err = e
@@ -1910,7 +1955,10 @@ def run_test_scenarios():
             quote_requests_sample["request_date"], format="%m/%d/%y", errors="coerce"
         )
         quote_requests_sample.dropna(subset=["request_date"], inplace=True)
-        quote_requests_sample = quote_requests_sample.sort_values("request_date")
+        # reset_index so the loop's positional `idx` matches the date-sorted order;
+        # without this, request_id = idx + 1 uses the pre-sort index and mislabels
+        # same-date rows (the CSV request_id column comes out scrambled).
+        quote_requests_sample = quote_requests_sample.sort_values("request_date").reset_index(drop=True)
     except Exception as e:
         print(f"FATAL: Error loading test data: {e}")
         return
