@@ -1253,14 +1253,21 @@ _BAD_BULLET_RE = re.compile(
 
 # Removing orphaned headers that were causing wierd formatting
 def _drop_orphan_unavailable_header(text: str) -> str:
-    """Remove an unavailable-section header (and a trailing footer) if no bullets remain."""
+    """Remove an unavailable-section header AND its trailing footer if no bullets remain."""
     lines = text.splitlines()
     out = []
+    orphaned = False
     for i, line in enumerate(lines):
         if _UNAVAIL_HEADER_RE.search(line.strip()):
             following = [l for l in lines[i + 1:] if l.strip()]
             if not (following and following[0].lstrip().startswith("-")):
-                continue  # orphaned header — skip it
+                orphaned = True   # header has no bullets -> drop it (and its footer below)
+                continue
+            orphaned = False
+        # Drop the now-orphaned footer line that belonged to the removed header.
+        if orphaned and line.strip() == _UNAVAIL_FOOTER:
+            orphaned = False
+            continue
         out.append(line)
     return "\n".join(out)
 
@@ -1291,13 +1298,14 @@ def _dedupe_quoted_from_unavailable(text: str) -> str:
     """An item that is quoted (a line item included in the totals) must NOT also appear in
     the 'currently unavailable' section. Remove any unavailable bullet naming a quoted
     item; drop an orphaned header."""
-    quoted = {m.group(1).strip().lower() for m in _QUOTE_ITEM_RE.finditer(text)}
+    quoted = {_canon_item(m.group(1)) for m in _QUOTE_ITEM_RE.finditer(text)}
+    quoted.discard("")
     if not quoted:
         return text
     kept = []
     for line in text.splitlines():
         m = re.match(r"\s*-\s*(.+?)(?::|$)", line)
-        if m and m.group(1).strip().lower() in quoted:
+        if m and _canon_item(m.group(1)) in quoted:  # canonical match (e.g. "of A3 matte paper" == "Matte paper")
             continue
         kept.append(line)
     return _drop_orphan_unavailable_header("\n".join(kept))
@@ -1313,9 +1321,10 @@ def _normalize_unavailable_bullets(text: str) -> str:
             continue
         m = re.match(r"(\s*)-\s*(.+)$", line)
         if m:
-            name = m.group(2).split(":")[0].strip()
-            if not name or _BAD_BULLET_RE.search(name):
+            raw = m.group(2).split(":")[0].strip()
+            if not raw or _BAD_BULLET_RE.search(raw):
                 continue  # drop ambiguous / internal bullet
+            name = _clean_item_name(raw) or raw  # strip leading qty/"of"/"%"/unit words
             out.append(f"{m.group(1)}- {name}")
             continue
         out.append(line)
@@ -1573,7 +1582,8 @@ def _canon_item(name: str) -> str:
     s = _clean_item_name(name).lower()
     s = re.sub(r"\b(?:a4|a3|a5|letter|legal|white|black|colou?red|colou?rful|bright|"
                r"high[- ]?quality|premium|standard|plain|assorted|various|sturdy|heavy|"
-               r"heavyweight|light|recycled|decorative|adhesive)\b", "", s)
+               r"heavyweight|light|recycled|decorative|adhesive|in|of|for|the|with|"
+               r"colou?rs?|colou?r|sizes?|signage|quality)\b", "", s)
     s = re.sub(r"\bpaper\b", "", s)
     return re.sub(r"[^a-z0-9 ]", "", s).strip()
 
