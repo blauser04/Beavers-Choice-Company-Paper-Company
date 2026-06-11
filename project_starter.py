@@ -538,7 +538,6 @@ def search_quote_history(search_terms: List[str], limit: int = 20) -> List[Dict]
     Returns:
         List[Dict]: A list of matching quotes, each represented as a dictionary with fields:
             - total_amount
-            - quote_explanation
             - job_type
             - order_size
             - event_type
@@ -559,14 +558,15 @@ def search_quote_history(search_terms: List[str], limit: int = 20) -> List[Dict]
     # Combine conditions; fallback to always-true if no terms provided
     where_clause = " AND ".join(conditions) if conditions else "1=1"
 
-    # NOTE: we intentionally do NOT return qr.response (the original request text).
-    # The JOIN/WHERE still match on it for keyword search, but surfacing other
-    # requests' verbatim item lists caused the quoting agent to copy items across
-    # requests (mis-mapping). History is for pricing context only.
+    # NOTE: we intentionally do NOT return qr.response (the original request text) OR
+    # q.quote_explanation. The JOIN/WHERE still match on both for keyword search, but
+    # surfacing their text leaked OTHER orders' item names/quantities (e.g. an explanation
+    # mentioning "A4 glossy paper and A3 matte paper"), which the quoting agent copied into
+    # the current quote — causing cross-request contamination and mis-mappings. History is
+    # for PRICING context only (amounts/sizes), never for deciding what to quote.
     query = f"""
         SELECT
             q.total_amount,
-            q.quote_explanation,
             q.job_type,
             q.order_size,
             q.event_type,
@@ -726,12 +726,15 @@ def get_paper_catalog() -> str:
 def lookup_quote_history(search_terms: List[str]) -> str:
     """
     Find historical quotes whose original request or explanation matches the given terms.
+    Returns PRICING context only (amounts/sizes) — never item lists — so it cannot leak
+    other orders' items into the current quote.
 
     Args:
         search_terms: Keywords to match (e.g., ["wedding", "cardstock"]).
 
     Returns:
-        JSON list of past quotes (up to 5), each with total_amount, quote_explanation, etc.
+        JSON list of past quotes (up to 5), each with total_amount, job_type, order_size,
+        event_type, order_date.
     """
     history = search_quote_history(search_terms, limit=5)
     return json.dumps(history, default=str)
@@ -1410,9 +1413,9 @@ def _recompute_totals_from_lines(text: str) -> str:
     if not grosses or "Grand Total" not in text:
         return text
     sub, disc, grand = round(sum(grosses), 2), round(sum(discounts), 2), round(sum(nets), 2)
-    text = re.sub(r"(Subtotal:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${sub:,.2f}", text)
-    text = re.sub(r"(Total Discount:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${disc:,.2f}", text)
-    text = re.sub(r"(Grand Total:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${grand:,.2f}", text)
+    text = re.sub(r"(Gross Subtotal:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${sub:,.2f}", text)
+    text = re.sub(r"(Discount Applied:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${disc:,.2f}", text)
+    text = re.sub(r"(Net Grand Total:\s*)\$[\d,]+\.\d{2}", lambda m: f"{m.group(1)}${grand:,.2f}", text)
     return text
 
 
@@ -1534,13 +1537,24 @@ def _llm_confirm_completeness(request_text: str, response_text: str) -> bool:
 
 # Ensure final response is complete
 def validate_response_completeness(request_text: str, response_text: str) -> bool:
-    """Hybrid completeness check. First a cheap keyword pass; only if it SUSPECTS a
-    missing item do we spend a model call to confirm semantically (which also vetoes
-    keyword false positives from catalog remapping). Non-destructive — warns, never
-    blocks."""
-    suspected = extract_item_keywords(request_text) - extract_item_keywords(response_text)
-    if not suspected:
-        return True  # fast path — no model call
+    """Check that the response addresses every item mentioned in the request.
+
+    Extract item names from the request and the response via simple keyword matching and
+    compare them; any request keyword not found in the response is a suspected gap:
+        request_items  = extract_item_keywords(request_text)
+        response_items = extract_item_keywords(response_text)
+        missing_items  = request_items - response_items
+    If nothing is missing, the response is complete. If the keyword pass suspects a gap,
+    confirm semantically with the model (which vetoes false positives from catalog
+    remapping / items acknowledged as unavailable / color-size synonyms) before warning.
+    Non-destructive — it logs a warning naming unaddressed items but never alters output."""
+    request_items = extract_item_keywords(request_text)
+    response_items = extract_item_keywords(response_text)
+    missing_items = request_items - response_items
+    if not missing_items:
+        return True  # keyword check found every requested item addressed — no model call
+    # Keyword pass suspects these items are missing; confirm semantically to avoid
+    # false positives before logging a warning.
     return _llm_confirm_completeness(request_text, response_text)
 
 
@@ -1551,6 +1565,15 @@ def call_multi_agent_system(request_text: str, as_of_date: str) -> str:
     orchestrator.memory.steps = []
     for sub in (inventory_agent, quoting_agent, ordering_agent):
         sub.memory.steps = []
+
+    # Reset the CodeAgent sandbox VARIABLE state too. run() only does state.update(), so
+    # variables left from the previous request (e.g. quote_items, parsed lists) would
+    # otherwise persist and bleed items into the next request's quote (cross-request
+    # contamination). Keep only the executor's internal keys (__name__, _print_outputs, …).
+    if hasattr(orchestrator, "python_executor") and hasattr(orchestrator.python_executor, "state"):
+        ex_state = orchestrator.python_executor.state
+        for key in [k for k in ex_state if k != "__name__" and not k.startswith("_")]:
+            del ex_state[key]
 
     # Preload helpers into the orchestrator's sandbox. run() injects self.state into the
     # executor namespace. `json` avoids "variable `json` is not defined". `get_cash_balance`
@@ -1613,6 +1636,10 @@ Workflow:
      not the raw packaging count. If stock is insufficient, ask inventory_agent to
      restock_item enough units to cover the order plus a small buffer. You can batch
      these into one delegation.
+     CRITICAL: the buffer applies ONLY to the internal restock order. The quantity you
+     QUOTE and RECORD for each item must be EXACTLY what the customer requested (in base
+     units) — never the buffered/restock amount, never a stock-limited amount. Do not add
+     to or reduce the customer's requested quantity in the quote.
 
   3. Ask quoting_agent to price the EXACT item list you parsed in step 1. Pass that
      list to calculate_quote_total as a JSON array of {{"item_name": "...",
@@ -1670,9 +1697,9 @@ Workflow:
          to calculate_quote_total ONLY the items you are actually quoting (each shown as a
          full line item); do NOT include unavailable items, and do NOT pre-multiply a bulk
          unit and ALSO pass the unit (that double-counts). The displayed line items' Gross
-         Amounts MUST add up to the Subtotal and their Net Amounts to the Grand Total. If a
-         total looks far larger than the visible line items, you have included something
-         you should not have — re-price using only the quoted items.
+         Amounts MUST add up to the Gross Subtotal and their Net Amounts to the Net Grand
+         Total. If a total looks far larger than the visible line items, you have included
+         something you should not have — re-price using only the quoted items.
        - List each quoted item as its OWN block, separated from the next by a blank
          line, in this EXACT labeled format (use calculate_quote_total's per-line fields
          verbatim):
@@ -1692,15 +1719,16 @@ Workflow:
        - Then the totals, introduced by this EXACT lead-in line (always include it, so
          every quote is consistent):
              The total cost for your order is as follows:
-               Subtotal: $[subtotal]
-               Total Discount: $[total_discount]
-               Grand Total: $[total]
-         copied EXACTLY from THIS request's calculate_quote_total result
-         (Subtotal = "subtotal" = sum of the per-line Gross Amount; Total Discount =
-         "total_discount" = sum of the per-line Discount; Grand Total = "total" = sum of
-         the per-line Net Amount). Do NOT recompute, re-add, round, or carry over numbers
-         from any prior request. Grand Total must equal Subtotal minus Total Discount
-         because those are the exact values the tool returned.
+               Gross Subtotal: $[subtotal]
+               Discount Applied: $[total_discount]
+               Net Grand Total: $[total]
+         copied EXACTLY from THIS request's calculate_quote_total result (use these EXACT
+         labels: "Gross Subtotal" = "subtotal" = sum of the per-line Gross Amount;
+         "Discount Applied" = "total_discount" = sum of the per-line Discount; "Net Grand
+         Total" = "total" = sum of the per-line Net Amount). Do NOT recompute, re-add,
+         round, or carry over numbers from any prior request. Net Grand Total must equal
+         Gross Subtotal minus Discount Applied because those are the exact values the tool
+         returned.
        - Every line that mentions quantities or a delivery date MUST NAME the specific
          item — NEVER write "1000 units" / "400 units will arrive" without saying which
          item. The response must still contain the standard greeting, the line items, and
@@ -1748,9 +1776,17 @@ Workflow:
          none — never silently record a reduced quantity without the note above.
        - Professional, concise tone. If unfulfilled, explain why (e.g., item not
          in catalog, insufficient stock that could not be restocked, or affordability).
-       - Account for EVERY item in the original request. Each requested item must be
-         either (a) quoted, or (b) acknowledged as unavailable. Do NOT silently omit any
-         requested item. Do NOT hallucinate for this.
+       - MANDATORY COVERAGE — acknowledge EVERY item in the customer's request. For each
+         requested item you MUST do exactly one of:
+           (1) provide a quote with pricing (show it as a line item), OR
+           (2) explain why it cannot be fulfilled by listing it in the "currently
+               unavailable" section (not in catalog, insufficient stock, no delivery
+               date, etc.).
+         NEVER silently ignore or omit a requested item. Before you finalize, re-read the
+         ORIGINAL request and verify that EVERY item the customer named appears either as a
+         quoted line item or in the unavailable section — count them and check none is
+         missing. Conversely, do NOT invent or quote any item the customer did not request.
+         Do NOT hallucinate for this.
        - If any requested item cannot be fulfilled (no specific delivery date, stock too
          low to cover the full quantity, or not in the catalog), list them together AFTER
          the quoted items in this EXACT format — a header, one bullet naming EACH item (the
