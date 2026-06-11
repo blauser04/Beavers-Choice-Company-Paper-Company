@@ -1068,7 +1068,8 @@ _SUBORD_START_RE = re.compile(
 _INTERNAL_STATUS_RE = re.compile(
     r"only\s+have\s+\d|"
     r"we\s+have\s+\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)|"
-    r"\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)\s+(?:are\s+|is\s+)?(?:available|in\s+stock)|"
+    r"\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)\s+(?:are\s+|is\s+|were\s+|was\s+)?(?:available|in\s+stock)|"
+    r"only\s+\d[\d,]*\s+(?:sheets|units|rolls|reams|sets)\s+(?:were|was|are|is)\s+available|"
     r"need(?:s|ed)?\s+to\s+restock\s+to\s+cover|"
     r"(?:successfully\s+)?recorded\s+in\s+your\s+order|"
     r"could\s+not\s+be\s+fulfilled|additional\s+stock\s+to\s+arrive|"
